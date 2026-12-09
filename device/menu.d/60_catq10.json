@@ -1,0 +1,10 @@
+{
+	"admin/catq10": {
+		"title": "Cat Q10 控制台",
+		"order": 60,
+		"action": {
+			"type": "view",
+			"path": "catq10/console"
+		}
+	}
+}

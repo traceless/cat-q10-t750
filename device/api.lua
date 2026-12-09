@@ -1,0 +1,1173 @@
+#!/usr/bin/lua
+-- Cat Q10 控制台后端（M0）
+-- 入口：/cgi-bin/api.lua?m=<whoami|login|logout|status>
+-- 鉴权：复用 LuCI 的 ubus session（sysauth Cookie）
+-- 说明：不依赖 luci.http 的请求上下文，直接按 CGI 规范读写
+
+local util = require "luci.util"
+local jsonc = require "luci.jsonc"
+local sys = require "luci.sys"
+
+local CRICLI = "/usr/bin/cricli"
+local ATCLI = "/usr/bin/atcli"
+
+-- ---------------------------------------------------------------- 工具
+
+local function env(k)
+	return os.getenv(k) or ""
+end
+
+local function sh(cmd)
+	local f = io.popen(cmd .. " 2>/dev/null")
+	if not f then return "" end
+	local out = f:read("*a") or ""
+	f:close()
+	return out
+end
+
+local function rf(path)
+	local f = io.open(path, "r")
+	if not f then return "" end
+	local s = f:read("*a") or ""
+	f:close()
+	return (s:gsub("%s+$", ""))
+end
+
+local function cricli(cmd)
+	return sh(CRICLI .. " " .. cmd)
+end
+
+local function tonum(v)
+	return tonumber(v)
+end
+
+local function trim(s)
+	return (s or ""):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function getcookie(name)
+	local c = env("HTTP_COOKIE")
+	for k, v in c:gmatch("([^;=]+)=([^;]*)") do
+		if trim(k) == name then return v end
+	end
+	return nil
+end
+
+-- ---------------------------------------------------------------- 输出
+
+local REASON = {
+	[200] = "OK", [400] = "Bad Request", [401] = "Unauthorized",
+	[403] = "Forbidden", [404] = "Not Found", [405] = "Method Not Allowed",
+	[409] = "Conflict", [500] = "Internal Server Error"
+}
+
+local function out(tbl, code)
+	if code then
+		io.write(string.format("Status: %d %s\r\n", code, REASON[code] or "Error"))
+	end
+	io.write("Content-Type: application/json; charset=utf-8\r\n")
+	io.write("Cache-Control: no-store\r\n")
+	io.write("X-Content-Type-Options: nosniff\r\n")
+	io.write("X-Frame-Options: SAMEORIGIN\r\n")
+	io.write("\r\n")
+	io.write(jsonc.stringify(tbl))
+end
+
+local function fail(msg, code)
+	out({ ok = false, error = msg }, code or 400)
+end
+
+-- ---------------------------------------------------------------- 会话
+
+local sid = getcookie("sysauth")
+local sdat
+
+if sid then
+	local ok, r = pcall(function()
+		return util.ubus("session", "get", { ubus_rpc_session = sid })
+	end)
+	if ok then sdat = r end
+end
+
+local authed = type(sdat) == "table" and type(sdat.values) == "table"
+	and type(sdat.values.token) == "string"
+
+local user = authed and sdat.values.username or nil
+local csrf = authed and sdat.values.token or nil
+
+-- ---------------------------------------------------------------- 请求
+
+local function read_body()
+	local len = tonumber(env("CONTENT_LENGTH"))
+	if not len or len <= 0 then return {} end
+	local raw = io.stdin:read(len)
+	if not raw or raw == "" then return {} end
+	local ok, data = pcall(jsonc.parse, raw)
+	if ok and type(data) == "table" then return data end
+	return {}
+end
+
+local function method_is(m)
+	return env("REQUEST_METHOD"):upper() == m
+end
+
+-- uhttpd 不向 CGI 透传自定义请求头，因此 POST 体统一只读一次，CSRF 走 body 字段
+local req_body = {}
+if method_is("POST") then req_body = read_body() end
+
+local m = env("QUERY_STRING"):match("m=([%w_]+)") or ""
+
+-- ---------------------------------------------------------------- 数据采集
+
+local function parse_ecell()
+	local raw = sh(ATCLI .. " 'AT+ECELL'")
+	local line = raw:match("%+ECELL:%s*([^\r\n]+)")
+	if not line then return nil end
+
+	local f, i = {}, 1
+	for part in (line .. ","):gmatch("([^,]*),") do
+		f[i] = part
+		i = i + 1
+	end
+
+	local n = tonumber(f[1]) or 0
+	local rsrp_raw = tonumber(f[8])
+	local sinr_raw = tonumber(f[13])
+	local rsrp, sinr
+
+	if rsrp_raw and rsrp_raw ~= 255 then rsrp = rsrp_raw - 156 end
+	if sinr_raw and sinr_raw ~= 255 then
+		sinr = math.floor((sinr_raw * 0.5 - 23) * 10 + 0.5) / 10
+	end
+
+	local list = {}
+	for i = 0, n do
+		local base = 7 + i * 15
+		local p = tonumber(f[base])
+		if p then
+			local rr = tonumber(f[base + 1])
+			local ss = tonumber(f[base + 6])
+			list[#list + 1] = {
+				pci = p,
+				arfcn = tonumber(f[base + 9]),
+				rsrp = (rr and rr ~= 255) and (rr - 156) or nil,
+				sinr = (ss and ss ~= 255)
+					and (math.floor((ss * 0.5 - 23) * 10 + 0.5) / 10) or nil,
+				serving = (i == 0)
+			}
+		end
+	end
+
+	return {
+		neighbors = n,
+		list = list,
+		tac_hex = f[4],
+		pci = tonumber(f[7]),
+		arfcn = tonumber(f[16]),
+		rsrp = rsrp,
+		sinr = sinr
+	}
+end
+
+local function read_temp()
+	local raw = sh('for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)"; done')
+	local t = {}
+	for name, val in raw:gmatch("([^=\r\n]+)=([^\r\n]*)") do
+		local n = tonumber(val)
+		if n then t[trim(name)] = string.format("%.1f", n / 1000) end
+	end
+	return t
+end
+
+local function build_status()
+	local cell = parse_ecell()
+	local cl = cricli("cell_location")
+
+	local nr = cl:match("NR5G Info[^\r\n]*\r?\n(.-)$") or ""
+	local pci = (cell and cell.pci) or tonum(nr:match("pci:%s*(%d+)"))
+	local arfcn = (cell and cell.arfcn) or tonum(nr:match("afrcn:%s*(%d+)") or nr:match("arfcn:%s*(%d+)"))
+	local tac = nr:match("tac:%s*(0x%x+)") or nr:match("tac:%s*(%d+)")
+	if not tac and cell and cell.tac_hex then tac = "0x" .. cell.tac_hex end
+
+	local op_raw = cricli("operator")
+	local op_name, op_mcc = op_raw:match("([^\r\n]-)%s*%((%d+)%)")
+	local rat = trim(cricli("rat"):match("RAT:%s*(%w+)") or "")
+	local band_raw = cricli("band")
+	local band = tonum(band_raw:match("NR5G%s+Band%s+(%d+)"))
+		or tonum(band_raw:match("LTE%s+E-?UTRAN Band%s+(%d+)"))
+	local bw = band_raw:match("NR5G%s+(%d+%s*MHz)") or band_raw:match("LTE%s+([%d%.]+%s*MHz)")
+	bw = bw and trim(bw) or nil
+
+	local att = cricli("attach_state")
+	local cs = trim(att:match("CS State:%s*([^\r\n]+)") or "")
+	local ps = trim(att:match("PS State:%s*([^\r\n]+)") or "")
+
+	local wstats = cricli("wwan_stats")
+	local tx, rx = wstats:match("bytes:%s*%(%s*(%d+)%s*/%s*(%d+)%s*%)")
+
+	local wconf = cricli("wwan_config")
+	local ipv4 = wconf:match("IPV4 IP address:%s*([%d%.]+)")
+	local ipv6 = wconf:match("IPV6 IP address:%s*([%x:]+)")
+	local dns1 = wconf:match("IPV4 Primary DNS:%s*([%d%.]+)")
+	local dns2 = wconf:match("IPV4 Secondary DNS:%s*([%d%.]+)")
+
+	local up = tonumber((rf("/proc/uptime"):match("^(%d+)") or "0"))
+	local load = trim(rf("/proc/loadavg"):match("^(%S+ %S+ %S+)") or "")
+	local meminfo = rf("/proc/meminfo")
+	local mem_total = tonumber(meminfo:match("MemTotal:%s*(%d+)") or "")
+	local mem_avail = tonumber(meminfo:match("MemAvailable:%s*(%d+)") or "")
+
+	local temps = read_temp()
+	local battery_cap = tonumber(rf("/sys/class/power_supply/rt9467-charger/capacity"))
+	local battery_status = rf("/sys/class/power_supply/rt9467-charger/status")
+
+	local release = rf("/etc/openwrt_release")
+
+	return {
+		ok = true,
+		device = {
+			model = rf("/proc/sys/kernel/hostname"),
+			project = rf("/proc/cei_project_id"),
+			sw = rf("/proc/cei_sw_version"),
+			kernel = trim(sh("uname -r")),
+			openwrt = release:match("DISTRIB_RELEASE='([^']+)'") or "-"
+		},
+		sim = {
+			operator = op_name and trim(op_name) or nil,
+			mccmnc = op_mcc
+		},
+		signal = {
+			rat = rat ~= "" and rat or nil,
+			rsrp = cell and cell.rsrp or nil,
+			snr = cell and cell.sinr or nil
+		},
+		cell = {
+			pci = pci,
+			arfcn = arfcn,
+			band = band,
+			bw = bw,
+			tac = tac,
+			rat = rat ~= "" and rat or nil
+		},
+		attach = { cs = cs ~= "" and cs or nil, ps = ps ~= "" and ps or nil },
+		net = {
+			ipv4 = ipv4,
+			ipv6 = ipv6,
+			dns1 = dns1,
+			dns2 = dns2,
+			tx = tonum(tx),
+			rx = tonum(rx)
+		},
+		neighbor_count = cell and cell.neighbors or nil,
+		cells = (cell and cell.list) or {},
+		uptime = up,
+		load = load,
+		mem = { total = mem_total, available = mem_avail },
+		temp = { soc = temps["soc_max"], md5g = temps["md_5g"] },
+		battery = { capacity = battery_cap, status = battery_status ~= "" and battery_status or nil },
+		pending = (function()
+			local s = rf("/tmp/cq10_pending")
+			local id, _, exp = s:match("^(%S+)\t(.-)\t(%d+)")
+			if not id then return nil end
+			return { id = id, remain = math.max(0, (tonumber(exp) or 0) - os.time()) }
+		end)(),
+		lock = (function()
+			local ok, parsed = pcall(jsonc.parse, rf("/data/catq10/radio_state.json"))
+			if ok and type(parsed) == "table" then
+				return {
+					rat = parsed.last and parsed.last.mode or nil,
+					band = parsed.band,
+					cell = parsed.cell
+				}
+			end
+			return {}
+		end)(),
+		server_time = os.date("%Y-%m-%d %H:%M:%S")
+	}
+end
+
+-- ---------------------------------------------------------------- 处理
+
+if m == "login" then
+	if not method_is("POST") then fail("请使用 POST", 405) return end
+
+	local body = req_body
+	local u = body.username
+	local p = body.password
+
+	if type(u) ~= "string" or type(p) ~= "string" or u == "" or p == "" then
+		fail("用户名或密码不能为空", 400)
+		return
+	end
+
+	local login = util.ubus("session", "login", {
+		username = u,
+		password = p,
+		timeout = 3600
+	})
+
+	if type(login) ~= "table" or type(login.ubus_rpc_session) ~= "string" then
+		sh("sleep 1")
+		fail("用户名或密码错误", 400)
+		return
+	end
+
+	local nsid = login.ubus_rpc_session
+	local token = (sys.uniqueid and sys.uniqueid(16)) or tostring(os.time())
+	util.ubus("session", "set", {
+		ubus_rpc_session = nsid,
+		values = { token = token }
+	})
+
+	io.write("Set-Cookie: sysauth=" .. nsid .. "; path=/; SameSite=Strict; HttpOnly\r\n")
+	out({ ok = true, user = u, token = token })
+	return
+end
+
+if not authed then
+	out({ ok = false, need_login = true, error = "未登录" }, 401)
+	return
+end
+
+if m == "logout" then
+	if not method_is("POST") then fail("请使用 POST", 405) return end
+	util.ubus("session", "destroy", { ubus_rpc_session = sid })
+	io.write('Set-Cookie: sysauth=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT\r\n')
+	out({ ok = true })
+	return
+end
+
+-- 写操作 CSRF 校验（token 放在 POST body，避免跨站读取）
+if method_is("POST") then
+	local t = req_body._csrf or env("HTTP_X_CSRF_TOKEN")
+	if t ~= csrf then
+		fail("CSRF 校验失败，请刷新页面", 403)
+		return
+	end
+end
+
+-- ---------------------------------------------------------------- 审计
+
+local AUDIT_FILE = "/data/catq10/audit.log"
+
+local function audit(action, detail)
+	local f = io.open(AUDIT_FILE, "r")
+	local sz = 0
+	if f then sz = f:seek("end") or 0; f:close() end
+	if sz > 300000 then os.rename(AUDIT_FILE, AUDIT_FILE .. ".1") end
+	local h = io.open(AUDIT_FILE, "a")
+	if h then
+		h:write(jsonc.stringify({
+			ts = os.time(), user = user or "-",
+			action = action, detail = detail or ""
+		}) .. "\n")
+		h:close()
+	end
+end
+
+-- ---------------------------------------------------------------- 控制接口
+
+local RAT_BITS = { lte = 16, nr = 64, both = 80 }
+local STATE_FILE = "/data/catq10/radio_state.json"
+local PENDING_FILE = "/tmp/cq10_pending"
+
+local function load_state()
+	local ok, parsed = pcall(jsonc.parse, rf(STATE_FILE))
+	if ok and type(parsed) == "table" then return parsed end
+	return {}
+end
+
+local function save_state(state)
+	local f = io.open(STATE_FILE, "w")
+	if f then
+		f:write(jsonc.stringify(state))
+		f:close()
+	end
+end
+
+local function pending_read()
+	local f = io.open(PENDING_FILE, "r")
+	if not f then return nil end
+	local s = f:read("*a") or ""
+	f:close()
+	local id, cmd, exp = s:match("^(%S+)\t(.-)\t(%d+)")
+	if not id then return nil end
+	return { id = id, cmd = cmd, expiry = tonumber(exp) }
+end
+
+local function clear_pending()
+	os.remove(PENDING_FILE)
+end
+
+local function begin_pending(cmd)
+	local id = (sys.uniqueid and sys.uniqueid(16))
+		or (tostring(os.time()) .. tostring(math.random(100000)))
+	local expiry = os.time() + 90
+	local f = io.open(PENDING_FILE, "w")
+	if f then
+		f:write(id .. "\t" .. cmd .. "\t" .. expiry)
+		f:close()
+	end
+	local script = "( sleep 90; P=$(cat /tmp/cq10_pending 2>/dev/null | cut -f1); " ..
+		"if [ \"$P\" = \"" .. id .. "\" ]; then " .. cmd .. " >/dev/null 2>&1; " ..
+		"rm -f /tmp/cq10_pending; fi ) >/dev/null 2>&1 &"
+	os.execute(script)
+	return id, expiry
+end
+
+local function pref_bits()
+	local line = cricli("get_pref_rat"):match("Preferred RAT:%s*([^\r\n]+)") or ""
+	local bits = 0
+	if line:find("UMTS") then bits = bits + 8 end
+	if line:find("LTE") then bits = bits + 16 end
+	if line:find("NR5G") then bits = bits + 64 end
+	if bits == 0 then bits = 88 end
+	return bits
+end
+
+local function parse_band_section(out, lte_key, nr_key)
+	local lte, nr, sec = {}, {}, nil
+	for line in out:gmatch("[^\r\n]+") do
+		if line:find(lte_key, 1, true) then
+			sec = "lte"
+		elseif line:find(nr_key, 1, true) then
+			sec = "nr"
+		elseif sec == "lte" then
+			local b = line:match("LTE EUTRAN Band%s+(%d+)")
+			if b then lte[#lte + 1] = tonumber(b) end
+		elseif sec == "nr" then
+			local b = line:match("NR5G Band%s+(%d+)")
+			if b then nr[#nr + 1] = tonumber(b) end
+		end
+	end
+	return lte, nr
+end
+
+local function enabled_bands()
+	return parse_band_section(cricli("get_band_mode"), "LTE band enabled:", "NR5G band enabled:")
+end
+
+local function supported_bands()
+	return parse_band_section(cricli("band_cap"), "LTE band capability:", "NR5G band capability:")
+end
+
+local function join_bands(list)
+	local t = {}
+	for _, v in ipairs(list) do t[#t + 1] = tostring(v) end
+	return table.concat(t, ",")
+end
+
+local function quote_bands(list)
+	return "'" .. join_bands(list) .. "'"
+end
+
+local function sanitize_bands(input, allowed)
+	local result, seen = {}, {}
+	if type(input) ~= "table" then return result end
+	local ok = true
+	for _, v in ipairs(input) do
+		local n = tonumber(v)
+		if not n or not allowed[n] then
+			ok = false
+			break
+		end
+		if not seen[n] then
+			seen[n] = true
+			result[#result + 1] = n
+		end
+	end
+	if not ok then return nil end
+	table.sort(result)
+	return result
+end
+
+if m == "rat" then
+	local body = req_body
+	local mode = body.mode
+	local target = RAT_BITS[mode]
+	if not target then fail("mode 必须是 lte / nr / both", 400) return end
+
+	local prev = pref_bits()
+	local res = cricli("set_pref_rat " .. target)
+	if not res:match("rc:%s*0") then
+		fail("切换失败: " .. trim(res), 500)
+		return
+	end
+
+	local state = load_state()
+	state.last = { prev = prev, target = target, mode = mode, ts = os.time() }
+	save_state(state)
+	audit("rat.set", mode)
+
+	local id, expiry = begin_pending("/usr/bin/cricli set_pref_rat " .. prev)
+	out({
+		ok = true, mode = mode, target = target, prev = prev,
+		pending_id = id, revert_in = 90, expiry = expiry
+	})
+	return
+end
+
+if m == "bands" then
+	local en_lte, en_nr = enabled_bands()
+	local cap_lte, cap_nr = supported_bands()
+	out({
+		ok = true,
+		enabled = { lte = en_lte, nr = en_nr },
+		supported = { lte = cap_lte, nr = cap_nr }
+	})
+	return
+end
+
+-- ---------------------------------------------------------------- WiFi
+
+local IW = "/usr/sbin/iw"
+local WIFI_CONFIG = "/etc/wireless/wifi_config.txt"
+
+local function wifi_sections()
+	local cfg, types = {}, {}
+	local out = sh("uci show wireless")
+	for line in out:gmatch("[^\r\n]+") do
+		local sec, typ = line:match("^wireless%.([%w_%-]+)=([%w_%-]+)$")
+		if sec and (typ == "wifi-device" or typ == "wifi-iface") then
+			types[sec] = typ
+		else
+			local s, o, v = line:match("^wireless%.([%w_%-]+)%.([%w_%-]+)='(.*)'$")
+			if s then
+				cfg[s] = cfg[s] or {}
+				cfg[s][o] = v
+			end
+		end
+	end
+	return cfg, types
+end
+
+local function wifi_band_info(cfg, types)
+	local wc = rf(WIFI_CONFIG)
+	local ifname = {
+		["2g"] = wc:match("band_24g_iface=([%w]+)") or "muap0",
+		["5g"] = wc:match("band_5g_iface=([%w]+)") or "uap0"
+	}
+	local bands = {}
+
+	for dev, typ in pairs(types) do
+		if typ == "wifi-device" then
+			local s = cfg[dev] or {}
+			local band = (s.hwmode == "11a") and "5g" or "2g"
+			local ifsect
+			for nm, t2 in pairs(types) do
+				if t2 == "wifi-iface" and cfg[nm] and cfg[nm].device == dev then
+					ifsect = nm
+				end
+			end
+			if ifsect then
+				local f = cfg[ifsect] or {}
+				local name = ifname[band]
+				local info = sh(IW .. " dev " .. name .. " info")
+				local actual_ssid = info:match("ssid%s+([^\r\n]+)")
+				local actual_ch = tonumber(info:match("channel%s+(%d+)"))
+				local width = tonumber(info:match("width:%s*(%d+)%s*MHz"))
+
+				local clients = {}
+				local dump = sh(IW .. " dev " .. name .. " station dump")
+				local cur
+				for line in dump:gmatch("[^\r\n]+") do
+					local mac = line:match("^Station%s+([%x:]+)")
+					if mac then
+						cur = { mac = mac }
+						clients[#clients + 1] = cur
+					elseif cur then
+						local sig = line:match("signal:%s*(-?%d+)")
+						if sig then cur.signal = tonumber(sig) end
+						local inact = line:match("inactive time:%s*(%d+)")
+						if inact then cur.inactive = tonumber(inact) end
+					end
+				end
+
+				bands[band] = {
+					band = band,
+					device = dev,
+					iface = name,
+					section = ifsect,
+					enabled = (f.disabled ~= "1"),
+					ssid = f.ssid,
+					key = f.key,
+					hidden = (f.hidden == "1"),
+					encryption = f.encryption,
+					channel = tonumber(s.channel) or 0,
+					htmode = s.htmode,
+					country = s.country,
+					actual_ssid = actual_ssid,
+					actual_channel = actual_ch,
+					actual_width = width,
+					clients = clients,
+					client_count = #clients
+				}
+			end
+		end
+	end
+	return bands
+end
+
+local function wifi_lookup(band)
+	local cfg, types = wifi_sections()
+	local info = wifi_band_info(cfg, types)
+	return info[band]
+end
+
+local ALLOWED_CHANNELS = {
+	["2g"] = { [0] = true, [1] = true, [2] = true, [3] = true, [4] = true, [5] = true,
+		[6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true },
+	["5g"] = { [0] = true, [36] = true, [40] = true, [44] = true, [48] = true,
+		[52] = true, [56] = true, [60] = true, [64] = true, [100] = true, [104] = true,
+		[108] = true, [112] = true, [116] = true, [120] = true, [124] = true, [128] = true,
+		[132] = true, [136] = true, [140] = true, [144] = true, [149] = true, [153] = true,
+		[157] = true, [161] = true, [165] = true }
+}
+
+local ALLOWED_HTMODE = {
+	["2g"] = { HT20 = true, HT40 = true },
+	["5g"] = { VHT20 = true, VHT40 = true, VHT80 = true }
+}
+
+local function shq(s)
+	return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function run_ok(cmd)
+	local rc = os.execute(cmd)
+	return rc == 0 or rc == true
+end
+
+if m == "wifi" then
+	local cfg, types = wifi_sections()
+	local start = io.open("/tmp/cq10_wifi_reload.start", "r")
+	local done = io.open("/tmp/cq10_wifi_reload.done", "r")
+	if start then start:close() end
+	if done then done:close() end
+	out({
+		ok = true,
+		bands = wifi_band_info(cfg, types),
+		reloading = (start ~= nil and done == nil)
+	})
+	return
+end
+
+if m == "wifi_set" then
+	local body = req_body
+	local band = body.band
+	local allowed_ch = ALLOWED_CHANNELS[band]
+	local allowed_ht = ALLOWED_HTMODE[band]
+	if not allowed_ch or not allowed_ht then fail("band 必须是 2g 或 5g", 400) return end
+
+	local info = wifi_lookup(band)
+	if not info then fail("未找到无线配置", 500) return end
+
+	local ssid = body.ssid
+	local key = body.key
+	local hidden = body.hidden and "1" or "0"
+	local disabled = body.enabled and "0" or "1"
+	local channel = tonumber(body.channel)
+	local htmode = body.htmode
+
+	if type(ssid) ~= "string" or #ssid < 1 or #ssid > 32 or ssid:find("[\r\n]") then
+		fail("SSID 长度必须为 1–32 字节且不能包含换行", 400)
+		return
+	end
+	if type(key) ~= "string" or #key < 8 or #key > 63 or key:find("[\r\n]") then
+		fail("WiFi 密码长度必须为 8–63 位", 400)
+		return
+	end
+	if not channel or not allowed_ch[channel] then
+		fail("信道不合法", 400)
+		return
+	end
+	if type(htmode) ~= "string" or not allowed_ht[htmode] then
+		fail("频宽模式不合法", 400)
+		return
+	end
+
+	local cmds = {
+		"uci set wireless." .. info.device .. ".channel=" .. tostring(channel),
+		"uci set wireless." .. info.device .. ".htmode=" .. shq(htmode),
+		"uci set wireless." .. info.section .. ".ssid=" .. shq(ssid),
+		"uci set wireless." .. info.section .. ".key=" .. shq(key),
+		"uci set wireless." .. info.section .. ".hidden=" .. hidden,
+		"uci set wireless." .. info.section .. ".disabled=" .. disabled,
+		"uci commit wireless"
+	}
+
+	if not run_ok(table.concat(cmds, " && ")) then
+		fail("写入无线配置失败", 500)
+		return
+	end
+	audit("wifi.set", band .. " enabled=" .. tostring(body.enabled) ..
+		" ssid=" .. ssid .. " ch=" .. channel .. " ht=" .. htmode .. " hidden=" .. hidden)
+
+	sh("rm -f /tmp/cq10_wifi_reload.done; touch /tmp/cq10_wifi_reload.start")
+	os.execute("( /sbin/wifi reload >/tmp/cq10_wifi_reload.log 2>&1; " ..
+		"touch /tmp/cq10_wifi_reload.done ) >/dev/null 2>&1 &")
+
+	out({ ok = true, message = "配置已保存，WiFi 正在重启", reloading = true })
+	return
+end
+
+-- ---------------------------------------------------------------- 短信
+
+local SMS_DB = "/data/misc/smsDB.db"
+
+local function sqlite(sql)
+	return sh("sqlite3 " .. shq(SMS_DB) .. " " .. shq(sql))
+end
+
+local SMS_ERR = {
+	[1] = "modem 无响应",
+	[2] = "短信消息队列未就绪（固件 WMS 异常或 SIM 未开通短信）",
+	[3] = "参数错误",
+	[4] = "存储已满"
+}
+
+if m == "sms" then
+	sh("/sbin/sms_handler")
+	local raw = sh("sqlite3 -separator '|~|' " .. shq(SMS_DB) .. " " ..
+		shq("select ID,PHONE,DATETIME,READ,replace(replace(CONTENT,char(10),' '),char(13),' ') from sms order by ID desc limit 100;"))
+	local list, unread = {}, 0
+	for line in raw:gmatch("[^\r\n]+") do
+		local id, phone, dt, read, content = line:match("^(%d+)|~|(.-)|~|(.-)|~|(%d+)|~|(.*)$")
+		if id then
+			local rd = (read == "1")
+			if not rd then unread = unread + 1 end
+			list[#list + 1] = {
+				id = tonumber(id), phone = phone, datetime = dt,
+				read = rd, content = content
+			}
+		end
+	end
+	out({ ok = true, messages = list, unread = unread })
+	return
+end
+
+if m == "sms_send" then
+	local body = req_body
+	local number = trim(tostring(body.number or "")):gsub("[%s%-]", "")
+	local text = body.text
+
+	if not number:match("^%+?%d%d+$") or #number > 20 then
+		fail("手机号格式不正确", 400)
+		return
+	end
+	if type(text) ~= "string" or #text < 1 or #text > 200 or text:find("[%z\1-\31]") then
+		fail("短信内容需为 1–200 个字符且不能包含控制字符", 400)
+		return
+	end
+
+	local res = cricli("send_sms " .. shq(number) .. " " .. shq(text))
+	local err = tonumber(res:match("error:%s*(%d+)"))
+	if err ~= 0 then
+		audit("sms.send_fail", number .. " error=" .. tostring(err))
+		fail("短信发送失败：" .. (SMS_ERR[err] or ("modem error " .. tostring(err))), 500)
+		return
+	end
+	audit("sms.send", number)
+	out({ ok = true, message = "短信已提交发送" })
+	return
+end
+
+if m == "sms_read" then
+	local id = tonumber(req_body.id)
+	if not id then fail("id 无效", 400) return end
+	sqlite("update sms set READ=1 where ID=" .. id .. ";")
+	out({ ok = true })
+	return
+end
+
+if m == "sms_delete" then
+	local id = tonumber(req_body.id)
+	if not id then fail("id 无效", 400) return end
+	sqlite("delete from sms where ID=" .. id .. ";")
+	out({ ok = true })
+	return
+end
+
+-- ---------------------------------------------------------------- 系统信息
+
+local function kv(s)
+	local t = {}
+	for k, v in (s or ""):gmatch("([%w_]+)%s*=%s*'([^']*)'") do t[k] = v end
+	return t
+end
+
+local function netdev()
+	local t = {}
+	for line in rf("/proc/net/dev"):gmatch("[^\r\n]+") do
+		local name, rb, rp, tb, tp = line:match("^%s*([%w_%-]+):%s*(%d+)%s+(%d+)%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+%d+%s+(%d+)%s+(%d+)")
+		if name then
+			t[name] = { rx_bytes = tonumber(rb), rx_packets = tonumber(rp),
+				tx_bytes = tonumber(tb), tx_packets = tonumber(tp) }
+		end
+	end
+	return t
+end
+
+local function df(path)
+	local raw = sh("df -k " .. path .. " | tail -1")
+	local total, used, avail = raw:match("^%S+%s+(%d+)%s+(%d+)%s+(%d+)")
+	if not total then return nil end
+	return { total = tonumber(total) * 1024, used = tonumber(used) * 1024,
+		available = tonumber(avail) * 1024 }
+end
+
+if m == "system" then
+	local rel = kv(rf("/etc/openwrt_release"))
+	local mem = {}
+	for line in rf("/proc/meminfo"):gmatch("[^\r\n]+") do
+		local k, v = line:match("^(%w+):%s*(%d+)")
+		if k then mem[k] = tonumber(v) * 1024 end
+	end
+	local up = tonumber(rf("/proc/uptime"):match("^([%d%.]+)")) or 0
+	local la = rf("/proc/loadavg")
+	local l1, l5, l15 = la:match("^(%S+)%s+(%S+)%s+(%S+)")
+	local nd = netdev()
+	local wconf = cricli("wwan_config")
+	local wan_ip = wconf:match("IPV4 IP address:%s*([%d%.]+)")
+	local dns = {}
+	for ip in rf("/etc/resolv.conf"):gmatch("nameserver%s+([%d%.]+)") do dns[#dns + 1] = ip end
+
+	out({
+		ok = true,
+		model = trim((rf("/proc/device-tree/model"):gsub("%z", ""))),
+		release = rel.DISTRIB_RELEASE, revision = rel.DISTRIB_REVISION,
+		arch = rel.DISTRIB_ARCH, kernel = trim(sh("uname -r")),
+		uptime = math.floor(up), load = { tonumber(l1), tonumber(l5), tonumber(l15) },
+		memory = { total = mem.MemTotal, available = mem.MemAvailable },
+		storage = { data = df("/data"), tmp = df("/tmp") },
+		wan = { ip = wan_ip, dns = dns,
+			traffic = nd["ccmni2"], stats = trim(cricli("wwan_stats")) },
+		wifi = { ["2g"] = nd["muap0"], ["5g"] = nd["uap0"] },
+		imsi = trim(cricli("imsi"):match("IMSI:%s*(%d+)") or ""),
+		iccid = trim(cricli("iccid"):match("ICCID:%s*(%w+)") or ""),
+		imei = sh("atcli 'AT+CGSN' 2>/dev/null"):match("(%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d)") or ""
+	})
+	return
+end
+
+if m == "logs" then
+	local raw = sh("logread -l 150")
+	local lines = {}
+	for line in raw:gmatch("[^\r\n]+") do lines[#lines + 1] = line end
+	out({ ok = true, lines = lines })
+	return
+end
+
+if m == "imei_set" then
+	local body = req_body
+	local imei = tostring(body.imei or ""):gsub("%s", "")
+	if not imei:match("^%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d$") then
+		fail("IMEI 必须是 15 位数字", 400) return
+	end
+	local sum = 0
+	for i = #imei, 1, -1 do
+		local d = tonumber(imei:sub(i, i))
+		if (#imei - i) % 2 == 1 then
+			d = d * 2
+			if d > 9 then d = d - 9 end
+		end
+		sum = sum + d
+	end
+	if sum % 10 ~= 0 then fail("IMEI 校验位不正确，请检查后重试", 400) return end
+	local res = sh("atcli 'AT+EGMR=1,7,\"" .. imei .. "\"' 2>&1")
+	if not res:match("OK") or res:match("ERROR") then
+		local msg = res:match("(%+CME ERROR[^\r\n]*)") or res:match("(ERROR[^\r\n]*)") or "modem 无响应"
+		audit("imei.set_fail", imei .. " " .. msg)
+		fail("IMEI 写入失败：" .. msg .. "（需 modem IMEI 写补丁）", 500)
+		return
+	end
+	audit("imei.set", imei)
+	out({ ok = true, imei = imei, message = "IMEI 已写入，重启设备后生效" })
+	return
+end
+
+if m == "reboot" then
+	audit("system.reboot", "")
+	os.execute("( sleep 1; reboot ) >/dev/null 2>&1 &")
+	out({ ok = true, message = "设备正在重启" })
+	return
+end
+
+-- ---------------------------------------------------------------- 测速
+
+local SPEED_JSON = "/tmp/cq10_speed.json"
+local SPEED_DONE = "/tmp/cq10_speed.done"
+local SPEED_META = "/tmp/cq10_speed.meta"
+
+local function speed_running()
+	local a = io.open(SPEED_META, "r")
+	local d = io.open(SPEED_DONE, "r")
+	local running = (a ~= nil and d == nil)
+	if a then a:close() end
+	if d then d:close() end
+	return running
+end
+
+if m == "speed_start" then
+	if speed_running() then fail("已有测速任务在运行", 409) return end
+	local body = req_body
+	local mode = (body.mode == "iperf") and "iperf" or "http"
+	local host = tostring(body.host or "")
+	local port = tonumber(body.port) or 5201
+	local dur = tonumber(body.duration) or 5
+	local dir = (body.direction == "up") and "up" or "down"
+
+	if dur < 3 or dur > 15 then fail("时长不合法", 400) return end
+	if mode == "iperf" then
+		if not host:match("^[%w%.%-:]+$") or #host > 100 then
+			fail("测速服务器地址不合法", 400)
+			return
+		end
+		if port < 1 or port > 65535 then fail("端口不合法", 400) return end
+	else
+		host = ""
+		port = 0
+	end
+
+	os.remove(SPEED_JSON)
+	os.remove(SPEED_DONE)
+	local f = io.open(SPEED_META, "w")
+	if f then
+		f:write(host .. "\t" .. port .. "\t" .. dir .. "\t" .. dur .. "\t" .. os.time() .. "\t" .. mode)
+		f:close()
+	end
+
+	local script
+	if mode == "http" then
+		if dir == "up" then
+			script = "dd if=/dev/zero of=/tmp/cq10_speed.up bs=1024 count=1024 2>/dev/null; " ..
+				"curl -s -o /dev/null -w '%{speed_upload} %{size_upload} %{time_total}' --max-time " .. (dur + 5) ..
+				" -X POST --data-binary @/tmp/cq10_speed.up 'https://speed.cloudflare.com/__up' >" .. SPEED_JSON ..
+				" 2>&1; rm -f /tmp/cq10_speed.up"
+		else
+			script = "curl -s -o /dev/null -w '%{speed_download} %{size_download} %{time_total}' --max-time " .. (dur + 5) ..
+				" 'https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ls-lR.gz' >" .. SPEED_JSON .. " 2>&1"
+		end
+		script = script .. "; touch " .. SPEED_DONE
+		os.execute("( " .. script .. " ) >/dev/null 2>&1 &")
+	else
+		local rev = (dir == "down") and " -R" or ""
+		script = "rm -f " .. SPEED_DONE .. "; " ..
+			"iperf3 -c " .. shq(host) .. " -p " .. port .. " -t " .. dur .. rev ..
+			" -J >" .. SPEED_JSON .. " 2>&1 & P=$!; i=0; " ..
+			"while kill -0 $P 2>/dev/null && [ $i -lt " .. (dur + 12) .. " ]; do sleep 1; i=$((i+1)); done; " ..
+			"kill -9 $P 2>/dev/null; touch " .. SPEED_DONE
+		os.execute("( " .. script .. " ) >/dev/null 2>&1 &")
+	end
+
+	out({ ok = true, running = true, mode = mode, host = host, port = port, direction = dir })
+	return
+end
+
+if m == "speed_status" then
+	local running = speed_running()
+	local meta = rf(SPEED_META)
+	local host, port, dir, dur, started, mode =
+		meta:match("([^\t]*)\t(%d+)\t(%w+)\t(%d+)\t(%d+)\t?(%w*)")
+	mode = mode or "iperf"
+	local result = {
+		ok = true, running = running, mode = mode,
+		host = (mode == "http")
+			and ((dir == "up") and "speed.cloudflare.com" or "mirrors.tuna.tsinghua.edu.cn")
+			or host,
+		port = tonumber(port), direction = dir,
+		duration = tonumber(dur), started = tonumber(started)
+	}
+
+	if not running and rf(SPEED_JSON) ~= "" then
+		if mode == "http" then
+			local speed, size = rf(SPEED_JSON):match("^(%d+%.?%d*)%s+(%d+)")
+			if speed and tonumber(speed) > 0 then
+				result[dir == "up" and "upload" or "download"] = tonumber(speed) * 8
+				result.bytes = tonumber(size)
+			else
+				result.error = "测速失败（网络不可达或被中断）"
+			end
+		else
+			local ok, j = pcall(jsonc.parse, rf(SPEED_JSON))
+			if ok and type(j) == "table" then
+				local e = j["end"] or {}
+				local sr = e.sum_received or {}
+				local ss = e.sum_sent or {}
+				result.download = sr.bits_per_second
+				result.upload = ss.bits_per_second
+				result.bytes = sr.bytes or ss.bytes
+				result.error = j.error or e.error
+			else
+				result.error = "测速结果解析失败（可能超时被中断）"
+			end
+		end
+	end
+	out(result)
+	return
+end
+
+if m == "band_lock" then
+	local body = req_body
+	local cap_lte, cap_nr = supported_bands()
+	local allowed_lte, allowed_nr = {}, {}
+	for _, v in ipairs(cap_lte) do allowed_lte[v] = true end
+	for _, v in ipairs(cap_nr) do allowed_nr[v] = true end
+
+	local lte = sanitize_bands(body.lte or {}, allowed_lte)
+	local nr = sanitize_bands(body.nr or {}, allowed_nr)
+	if not lte or not nr then fail("包含设备不支持的频段", 400) return end
+	if #lte == 0 and #nr == 0 then fail("请至少选择一个频段", 400) return end
+
+	local prev_lte, prev_nr = enabled_bands()
+	if #prev_lte == 0 then prev_lte = cap_lte end
+	if #prev_nr == 0 then prev_nr = cap_nr end
+
+	local res = cricli("set_band_mode '' " .. quote_bands(lte) .. " " .. quote_bands(nr))
+	if not res:match("rc:%s*0") then
+		fail("频段锁定失败: " .. trim(res), 500)
+		return
+	end
+
+	local state = load_state()
+	state.band = { lte = lte, nr = nr, ts = os.time() }
+	save_state(state)
+	audit("band.lock", "LTE=" .. table.concat(lte, ",") .. " NR=" .. table.concat(nr, ","))
+
+	local id, expiry = begin_pending(
+		"/usr/bin/cricli set_band_mode '' " .. quote_bands(prev_lte) .. " " .. quote_bands(prev_nr))
+	out({
+		ok = true, lte = lte, nr = nr, pending_id = id,
+		revert_in = 90, expiry = expiry
+	})
+	return
+end
+
+if m == "band_unlock" then
+	local cap_lte, cap_nr = supported_bands()
+	local res = cricli("set_band_mode '' " .. quote_bands(cap_lte) .. " " .. quote_bands(cap_nr))
+	if not res:match("rc:%s*0") then
+		fail("恢复失败: " .. trim(res), 500)
+		return
+	end
+	clear_pending()
+	local state = load_state()
+	state.band = nil
+	save_state(state)
+	audit("band.unlock", "restore all bands")
+	out({ ok = true, message = "已恢复全部频段", lte = cap_lte, nr = cap_nr })
+	return
+end
+
+if m == "cell_lock" then
+	local body = req_body
+	local pci = tonumber(body.pci)
+	local arfcn = tonumber(body.arfcn)
+	local band = tonumber(body.band)
+	local rat = tostring(body.rat or "NR5G")
+
+	if not pci or not arfcn then fail("pci / arfcn 无效", 400) return end
+
+	local args
+	if rat == "LTE" then
+		args = "'1," .. pci .. "," .. arfcn .. "' '0'"
+	else
+		if not band then fail("NR 小区需要 band", 400) return end
+		args = "'0' '1," .. pci .. "," .. arfcn .. "," .. band .. "'"
+	end
+
+	local res = cricli("cell_band_whitelist " .. args)
+	if not res:match("rc:%s*0") then
+		fail("小区锁定失败: " .. trim(res), 500)
+		return
+	end
+
+	local state = load_state()
+	state.cell = { pci = pci, arfcn = arfcn, band = band, rat = rat, ts = os.time() }
+	save_state(state)
+	audit("cell.lock", rat .. " pci=" .. pci .. " arfcn=" .. arfcn .. (band and (" band=" .. band) or ""))
+
+	local id, expiry = begin_pending("/usr/bin/cricli cell_band_whitelist '0' '0'")
+	out({
+		ok = true, pci = pci, arfcn = arfcn, band = band,
+		pending_id = id, revert_in = 90, expiry = expiry
+	})
+	return
+end
+
+if m == "lock_confirm" then
+	local body = req_body
+	local id = tostring(body.id or "")
+	local p = pending_read()
+	if not p then fail("没有待确认的变更", 410) return end
+	if p.id ~= id then fail("任务已过期或已被还原", 410) return end
+	clear_pending()
+	audit("lock.confirm", "id=" .. id)
+	out({ ok = true, message = "已保持当前配置" })
+	return
+end
+
+if m == "lock_cancel" then
+	local p = pending_read()
+	if not p then out({ ok = true, message = "没有待还原任务" }) return end
+	clear_pending()
+	sh(p.cmd)
+	audit("lock.cancel", p.cmd)
+	out({ ok = true, message = "已还原到变更前配置" })
+	return
+end
+
+if m == "cell_unlock" then
+	local res = cricli("cell_band_whitelist '0' '0'")
+	if not res:match("rc:%s*0") then
+		fail("解除失败: " .. trim(res), 500)
+		return
+	end
+	clear_pending()
+	local state = load_state()
+	state.cell = nil
+	save_state(state)
+	audit("cell.unlock", "")
+	out({ ok = true, message = "已解除小区/频点锁定" })
+	return
+end
+
+if m == "at" then
+	local body = req_body
+	local cmd = body.cmd
+	if type(cmd) ~= "string" or #cmd > 200 or not cmd:match('^AT[%w%s%+%,%=%?%.%-%_%:%"%@%/]*$') then
+		fail("只允许 AT 指令，且不能包含 ; | & $ ` ' ( ) < > 等字符", 400)
+		return
+	end
+	local res = sh(ATCLI .. " '" .. cmd .. "'")
+	out({ ok = true, cmd = cmd, output = res })
+	return
+end
+
+if m == "audit" then
+	local entries = {}
+	for line in rf(AUDIT_FILE):gmatch("[^\r\n]+") do
+		local ok, e = pcall(jsonc.parse, line)
+		if ok and type(e) == "table" then table.insert(entries, 1, e) end
+	end
+	while #entries > 200 do table.remove(entries) end
+	out({ ok = true, entries = entries })
+	return
+end
+
+if m == "whoami" then
+	out({ ok = true, user = user, token = csrf })
+	return
+end
+
+if m == "status" then
+	local ok, res = pcall(build_status)
+	if not ok then
+		fail("读取设备状态失败: " .. tostring(res), 500)
+		return
+	end
+	out(res)
+	return
+end
+
+fail("未知接口: " .. m, 404)

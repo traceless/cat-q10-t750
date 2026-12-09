@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+# Cat Q10 控制台部署脚本（M0）
+import argparse
+import asyncio
+import os
+import posixpath
+import sys
+
+import asyncssh
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+WEB_DIR = os.path.join(ROOT, "web")
+API_LUA = os.path.join(ROOT, "device", "api.lua")
+MENU_JSON = os.path.join(ROOT, "device", "menu.d", "60_catq10.json")
+VIEW_JS = os.path.join(ROOT, "device", "luci-static", "view", "catq10", "console.js")
+
+DST_WEB = "/www_phoneapp/console"
+DST_API = "/www/cgi-bin/api.lua"
+DST_MENU = "/usr/share/luci/menu.d/60_catq10.json"
+DST_VIEW = "/www/luci-static/resources/view/catq10/console.js"
+
+
+async def ensure_dir(sftp, path):
+    parts = [p for p in path.split("/") if p]
+    cur = ""
+    for p in parts:
+        cur += "/" + p
+        try:
+            await sftp.stat(cur)
+        except Exception:
+            await sftp.mkdir(cur)
+
+
+async def put_file(sftp, local, remote, mode=0o644):
+    await ensure_dir(sftp, posixpath.dirname(remote))
+    await sftp.put(local, remote)
+    await sftp.chmod(remote, int(mode))
+
+
+async def put_tree(sftp, local_dir, remote_dir):
+    count = 0
+    for dirpath, _, filenames in os.walk(local_dir):
+        rel = os.path.relpath(dirpath, local_dir)
+        rdir = remote_dir if rel == "." else posixpath.join(
+            remote_dir, rel.replace(os.sep, "/"))
+        await ensure_dir(sftp, rdir)
+        for fn in filenames:
+            lp = os.path.join(dirpath, fn)
+            rp = posixpath.join(rdir, fn)
+            await sftp.put(lp, rp)
+            await sftp.chmod(rp, 0o644)
+            count += 1
+    return count
+
+
+async def run(conn, cmd, quiet=False):
+    r = await conn.run(cmd, check=False)
+    out = (r.stdout or "") + (r.stderr or "")
+    if not quiet:
+        print(out)
+    return out, r.exit_status
+
+
+def check(ok, label, detail=""):
+    print(("  [PASS] " if ok else "  [FAIL] ") + label + ((" — " + detail) if detail else ""))
+    return ok
+
+
+async def connect(args):
+    return await asyncssh.connect(
+        args.host, 22, username=args.user, password=args.password,
+        known_hosts=None, config=None,
+        login_timeout=20, connect_timeout=20,
+        server_host_key_algs=["ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256"],
+        kex_algs="+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1")
+
+
+async def deploy(conn, args):
+    print("== 检查目标文件 ==")
+    for f in (WEB_DIR, API_LUA, MENU_JSON, VIEW_JS):
+        if not os.path.exists(f):
+            print("缺少本地文件: " + f)
+            return False
+
+    out, _ = await run(conn, "df -k /overlay | tail -1", quiet=True)
+    print("  overlay: " + out.strip())
+
+    print("== 上传前端 ==")
+    async with conn.start_sftp_client() as sftp:
+        n = await put_tree(sftp, WEB_DIR, DST_WEB)
+        print("  已上传 %d 个文件到 %s" % (n, DST_WEB))
+        await put_file(sftp, API_LUA, DST_API, 0o755)
+        await put_file(sftp, MENU_JSON, DST_MENU, 0o644)
+        await put_file(sftp, VIEW_JS, DST_VIEW, 0o644)
+    print("  后端与 LuCI 入口已上传")
+
+    print("== 清理 LuCI 缓存 ==")
+    await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; mkdir -p /data/catq10", quiet=True)
+    print("  完成")
+
+    print("== 验证 ==")
+    ok = True
+
+    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/console/", quiet=True)
+    ok &= check(code.strip() == "200", "前端 /console/", "HTTP " + code.strip())
+
+    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1/cgi-bin/api.lua?m=whoami'", quiet=True)
+    ok &= check(code.strip() == "401", "API 未登录拦截", "HTTP " + code.strip())
+
+    login, rc = await run(
+        conn,
+        "curl -s -c /tmp/cq10_verify.jar -H 'Content-Type: application/json' "
+        "-d '{\"username\":\"admin\",\"password\":\"admin\"}' "
+        "'http://127.0.0.1/cgi-bin/api.lua?m=login'",
+        quiet=True)
+    ok &= check('"ok":true' in login, "API 登录", login.strip()[:120])
+
+    status, _ = await run(conn, "curl -s -b /tmp/cq10_verify.jar 'http://127.0.0.1/cgi-bin/api.lua?m=status'", quiet=True)
+    ok &= check('"ok":true' in status, "API 状态数据", status.strip()[:200])
+
+    code, _ = await run(
+        conn,
+        "curl -s -b /tmp/cq10_verify.jar -o /dev/null -w '%{http_code}' "
+        "'http://127.0.0.1/cgi-bin/luci/admin/catq10'",
+        quiet=True)
+    ok &= check(code.strip() in ("200", "302"), "LuCI 菜单入口", "HTTP " + code.strip())
+
+    await run(conn, "rm -f /tmp/cq10_verify.jar", quiet=True)
+    return ok
+
+
+async def rollback(conn):
+    print("== 回滚 ==")
+    for p in (DST_WEB, "/www/luci-static/resources/view/catq10"):
+        await run(conn, "rm -rf " + p, quiet=True)
+    for p in (DST_API, DST_MENU):
+        await run(conn, "rm -f " + p, quiet=True)
+    await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache", quiet=True)
+
+    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/console/", quiet=True)
+    print("  /console/ 现在返回 HTTP " + code.strip())
+    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/cgi-bin/luci", quiet=True)
+    print("  LuCI 返回 HTTP " + code.strip())
+    print("  回滚完成")
+    return True
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--host", default="192.168.1.1")
+    ap.add_argument("--user", default="root")
+    ap.add_argument("--password", default="admin")
+    ap.add_argument("--rollback", action="store_true")
+    args = ap.parse_args()
+
+    conn = await connect(args)
+    try:
+        await run(conn, "cat /proc/cei_project_id; cat /proc/sys/kernel/hostname", quiet=False)
+        ok = await (rollback(conn) if args.rollback else deploy(conn, args))
+        return 0 if ok else 1
+    finally:
+        conn.close()
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))
