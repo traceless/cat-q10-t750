@@ -488,11 +488,11 @@
                     </div>
                     <div class="mb-3">
                       <label class="form-label">内容</label>
-                      <textarea id="sms-text" class="form-control" rows="4" maxlength="200" placeholder="最多 200 个字符"></textarea>
+                      <textarea id="sms-text" class="form-control" rows="4" maxlength="70" placeholder="最多 70 个字符"></textarea>
                     </div>
                     <button class="btn btn-primary w-100" id="sms-send">发送</button>
                     <div class="text-secondary small mt-2" id="sms-hint">发送依赖 SIM 与网络的短信业务。</div>
-                    <div class="text-secondary small mt-1">若持续提示消息队列未就绪，属本机固件 WMS 未初始化（日志 message queue not open），需厂商固件修复。</div>
+                    <div class="text-secondary small mt-1">单条短信上限 70 个字符（中文/Unicode），超出请分条发送。</div>
                   </div>
                 </div>
               </div>

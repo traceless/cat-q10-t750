@@ -771,7 +771,7 @@
     const text = $('sms-text').value.trim();
     if (!/^\+?\d[\d\s-]{2,19}$/.test(number)) { smsHint('手机号格式不正确', 'danger'); return; }
     if (!text) { smsHint('短信内容不能为空', 'danger'); return; }
-    if (text.length > 200) { smsHint('短信内容不能超过 200 个字符', 'danger'); return; }
+    if (Array.from(text).length > 70) { smsHint('短信内容不能超过 70 个字符', 'danger'); return; }
 
     const btn = $('sms-send');
     btn.disabled = true;

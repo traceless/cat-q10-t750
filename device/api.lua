@@ -925,8 +925,12 @@ if m == "sms_send" then
 		fail("手机号格式不正确", 400)
 		return
 	end
-	if type(text) ~= "string" or #text < 1 or #text > 200 or text:find("[%z\1-\31]") then
-		fail("短信内容需为 1–200 个字符且不能包含控制字符", 400)
+	local nchars = 0
+	if type(text) == "string" then
+		_, nchars = text:gsub("[^\128-\191]", "")
+	end
+	if type(text) ~= "string" or nchars < 1 or nchars > 70 or text:find("[%z\1-\31]") then
+		fail("短信内容需为 1–70 个字符且不能包含控制字符", 400)
 		return
 	end
 
