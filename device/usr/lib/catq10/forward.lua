@@ -218,28 +218,45 @@ local function save_state(st)
 	if f then f:write(jsonc.stringify(st)); f:close() end
 end
 
-local function enabled_channels(cfg)
+local FWD_TYPE_NAME = { dingtalk = "钉钉", feishu = "飞书", email = "邮件" }
+
+-- 兼容旧版固定 dingtalk/feishu/email 配置
+local function channels(cfg)
+	if type(cfg.channels) == "table" then return cfg.channels end
 	local list = {}
 	for _, name in ipairs({ "dingtalk", "feishu", "email" }) do
 		local ch = cfg[name]
-		if type(ch) == "table" and ch.enabled then list[#list + 1] = name end
+		if type(ch) == "table" then
+			ch.id = ch.id or ("legacy-" .. name)
+			ch.type = name
+			ch.name = ch.name or FWD_TYPE_NAME[name]
+			list[#list + 1] = ch
+		end
 	end
 	return list
 end
 
 local function send_all(cfg, text, subject)
 	local results = {}
-	for _, name in ipairs(enabled_channels(cfg)) do
-		local ok, msg
-		if name == "dingtalk" then
-			ok, msg = send_dingtalk(cfg.dingtalk, text)
-		elseif name == "feishu" then
-			ok, msg = send_feishu(cfg.feishu, text)
-		elseif name == "email" then
-			ok, msg = send_email(cfg.email, subject, text)
+	for i, ch in ipairs(channels(cfg)) do
+		if type(ch) == "table" and ch.enabled then
+			local key = tostring(ch.id or i)
+			local ok, msg
+			if ch.type == "dingtalk" then
+				ok, msg = send_dingtalk(ch, text)
+			elseif ch.type == "feishu" then
+				ok, msg = send_feishu(ch, text)
+			elseif ch.type == "email" then
+				ok, msg = send_email(ch, subject, text)
+			else
+				ok, msg = false, "未知渠道类型"
+			end
+			results[key] = {
+				ok = ok and true or false, message = msg or "",
+				name = ch.name or "", type = ch.type or ""
+			}
+			log((ok and "OK " or "FAIL ") .. (ch.name or ch.type or key) .. " " .. (msg or ""))
 		end
-		results[name] = { ok = ok and true or false, message = msg or "" }
-		log((ok and "OK " or "FAIL ") .. name .. " " .. (msg or ""))
 	end
 	return results
 end
@@ -294,8 +311,12 @@ local function test_mode()
 		print(jsonc.stringify({ ok = false, error = "尚未保存转发配置" }))
 		return
 	end
-	local list = enabled_channels(cfg)
-	if #list == 0 then
+	local list = channels(cfg)
+	local enabled = 0
+	for _, ch in ipairs(list) do
+		if type(ch) == "table" and ch.enabled then enabled = enabled + 1 end
+	end
+	if enabled == 0 then
 		print(jsonc.stringify({ ok = false, error = "没有启用任何转发渠道" }))
 		return
 	end

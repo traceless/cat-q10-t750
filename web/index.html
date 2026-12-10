@@ -551,74 +551,20 @@
                     </div>
                   </div>
                   <div class="card-body">
-                    <label class="form-check form-switch mb-3">
-                      <input class="form-check-input" type="checkbox" id="fwd-enabled">
-                      <span class="form-check-label">启用新短信自动转发</span>
-                    </label>
-                    <div class="row">
-                      <div class="col-md-4">
-                        <div class="mb-2 fw-bold">钉钉</div>
-                        <label class="form-check form-switch mb-2">
-                          <input class="form-check-input" type="checkbox" id="fwd-ding-enable">
-                          <span class="form-check-label">启用</span>
-                        </label>
-                        <div class="mb-2">
-                          <input class="form-control form-control-sm" id="fwd-ding-url" placeholder="Webhook 地址">
-                        </div>
-                        <div class="mb-3">
-                          <input class="form-control form-control-sm" id="fwd-ding-secret" placeholder="加签密钥（可选）">
-                        </div>
-                      </div>
-                      <div class="col-md-4">
-                        <div class="mb-2 fw-bold">飞书</div>
-                        <label class="form-check form-switch mb-2">
-                          <input class="form-check-input" type="checkbox" id="fwd-fei-enable">
-                          <span class="form-check-label">启用</span>
-                        </label>
-                        <div class="mb-2">
-                          <input class="form-control form-control-sm" id="fwd-fei-url" placeholder="Webhook 地址">
-                        </div>
-                        <div class="mb-3">
-                          <input class="form-control form-control-sm" id="fwd-fei-secret" placeholder="签名密钥（可选）">
-                        </div>
-                      </div>
-                      <div class="col-md-4">
-                        <div class="mb-2 fw-bold">邮件</div>
-                        <label class="form-check form-switch mb-2">
-                          <input class="form-check-input" type="checkbox" id="fwd-mail-enable">
-                          <span class="form-check-label">启用</span>
-                        </label>
-                        <div class="row g-2 mb-2">
-                          <div class="col-8">
-                            <input class="form-control form-control-sm" id="fwd-mail-host" placeholder="SMTP 主机">
-                          </div>
-                          <div class="col-4">
-                            <input class="form-control form-control-sm" id="fwd-mail-port" placeholder="端口" value="465">
-                          </div>
-                        </div>
-                        <div class="mb-2">
-                          <select class="form-select form-select-sm" id="fwd-mail-tls">
-                            <option value="ssl">SSL（465）</option>
-                            <option value="starttls">STARTTLS（587）</option>
-                            <option value="none">不加密（25）</option>
-                          </select>
-                        </div>
-                        <div class="mb-2">
-                          <input class="form-control form-control-sm" id="fwd-mail-user" placeholder="用户名">
-                        </div>
-                        <div class="mb-2">
-                          <input type="password" class="form-control form-control-sm" id="fwd-mail-pass" placeholder="密码 / 授权码">
-                        </div>
-                        <div class="mb-2">
-                          <input class="form-control form-control-sm" id="fwd-mail-from" placeholder="发件人地址">
-                        </div>
-                        <div class="mb-2">
-                          <input class="form-control form-control-sm" id="fwd-mail-to" placeholder="收件人，多个用逗号分隔">
-                        </div>
-                      </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                      <label class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="fwd-enabled">
+                        <span class="form-check-label">启用新短信自动转发</span>
+                      </label>
+                      <button class="btn btn-sm btn-primary ms-auto" id="fwd-add">
+                        <i class="ti ti-plus me-1"></i>新增渠道
+                      </button>
                     </div>
-                    <div class="text-secondary small mt-2" id="fwd-status">尚未读取转发状态</div>
-                    <div class="text-secondary small mt-1">仅转发保存配置后收到的新短信；历史短信不会补发。邮件密码保存在设备本地。</div>
+                    <div class="row g-2" id="fwd-list">
+                      <div class="col-12 text-center text-secondary small py-3">加载中…</div>
+                    </div>
+                    <div class="text-secondary small mt-3" id="fwd-status">尚未读取转发状态</div>
+                    <div class="text-secondary small mt-1">仅转发保存配置后收到的新短信；历史短信不会补发。Webhook 与邮件密码保存在设备本地。</div>
                   </div>
                 </div>
               </div>
@@ -929,6 +875,83 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-link link-secondary" data-bs-dismiss="modal">取消</button>
           <button type="button" class="btn btn-danger" id="imei-save">写入</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal modal-blur fade" id="fwd-modal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title" id="fwd-modal-title">新增转发渠道</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="fwd-edit-id">
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label">渠道类型</label>
+              <select class="form-select" id="fwd-type">
+                <option value="dingtalk">钉钉</option>
+                <option value="feishu">飞书</option>
+                <option value="email">邮件</option>
+              </select>
+            </div>
+            <div class="col-md-8">
+              <label class="form-label">名称</label>
+              <input class="form-control" id="fwd-name" maxlength="60" placeholder="例如：运维群 / 值班邮箱">
+            </div>
+          </div>
+          <div id="fwd-fields-webhook" class="mt-3">
+            <label class="form-label">Webhook 地址</label>
+            <input class="form-control mb-2" id="fwd-url" placeholder="https://...">
+            <label class="form-label">加签密钥（可选）</label>
+            <input class="form-control" id="fwd-secret" autocomplete="off">
+          </div>
+          <div id="fwd-fields-email" class="mt-3 d-none">
+            <div class="row g-2">
+              <div class="col-8">
+                <label class="form-label">SMTP 主机</label>
+                <input class="form-control" id="fwd-mail-host" placeholder="smtp.example.com">
+              </div>
+              <div class="col-4">
+                <label class="form-label">端口</label>
+                <input class="form-control" id="fwd-mail-port" value="465" inputmode="numeric">
+              </div>
+            </div>
+            <div class="mt-2">
+              <label class="form-label">加密方式</label>
+              <select class="form-select" id="fwd-mail-tls">
+                <option value="ssl">SSL（465）</option>
+                <option value="starttls">STARTTLS（587）</option>
+                <option value="none">不加密（25）</option>
+              </select>
+            </div>
+            <div class="row g-2 mt-2">
+              <div class="col-md-6">
+                <label class="form-label">用户名</label>
+                <input class="form-control" id="fwd-mail-user" autocomplete="off">
+              </div>
+              <div class="col-md-6">
+                <label class="form-label">密码 / 授权码</label>
+                <input type="password" class="form-control" id="fwd-mail-pass" autocomplete="new-password">
+              </div>
+            </div>
+            <div class="mt-2">
+              <label class="form-label">发件人地址</label>
+              <input class="form-control" id="fwd-mail-from" placeholder="catq10@example.com">
+            </div>
+            <div class="mt-2">
+              <label class="form-label">收件人</label>
+              <input class="form-control" id="fwd-mail-to" placeholder="多个收件人用逗号分隔">
+            </div>
+          </div>
+          <div class="text-danger small mt-2" id="fwd-modal-error"></div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-link link-secondary" data-bs-dismiss="modal">取消</button>
+          <button type="button" class="btn btn-primary" id="fwd-modal-save">保存</button>
         </div>
       </div>
     </div>

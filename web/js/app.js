@@ -766,64 +766,63 @@
 
   /* ---------- 短信转发 ---------- */
 
-  function fwdCfgFromForm() {
-    return {
-      enabled: $('fwd-enabled').checked,
-      dingtalk: {
-        enabled: $('fwd-ding-enable').checked,
-        url: $('fwd-ding-url').value.trim(),
-        secret: $('fwd-ding-secret').value.trim()
-      },
-      feishu: {
-        enabled: $('fwd-fei-enable').checked,
-        url: $('fwd-fei-url').value.trim(),
-        secret: $('fwd-fei-secret').value.trim()
-      },
-      email: {
-        enabled: $('fwd-mail-enable').checked,
-        host: $('fwd-mail-host').value.trim(),
-        port: Number($('fwd-mail-port').value) || 465,
-        tls: $('fwd-mail-tls').value,
-        user: $('fwd-mail-user').value.trim(),
-        pass: $('fwd-mail-pass').value,
-        from: $('fwd-mail-from').value.trim(),
-        to: $('fwd-mail-to').value.trim()
-      }
-    };
-  }
-
-  function fwdCfgToForm(cfg) {
-    cfg = cfg || {};
-    const ding = cfg.dingtalk || {};
-    const fei = cfg.feishu || {};
-    const em = cfg.email || {};
-    $('fwd-enabled').checked = !!cfg.enabled;
-    $('fwd-ding-enable').checked = !!ding.enabled;
-    $('fwd-ding-url').value = ding.url || '';
-    $('fwd-ding-secret').value = ding.secret || '';
-    $('fwd-fei-enable').checked = !!fei.enabled;
-    $('fwd-fei-url').value = fei.url || '';
-    $('fwd-fei-secret').value = fei.secret || '';
-    $('fwd-mail-enable').checked = !!em.enabled;
-    $('fwd-mail-host').value = em.host || '';
-    $('fwd-mail-port').value = em.port || 465;
-    $('fwd-mail-tls').value = em.tls || 'ssl';
-    $('fwd-mail-user').value = em.user || '';
-    $('fwd-mail-pass').value = em.pass || '';
-    $('fwd-mail-from').value = em.from || '';
-    $('fwd-mail-to').value = em.to || '';
-  }
+  const FWD_TYPE_NAME = { dingtalk: '钉钉', feishu: '飞书', email: '邮件' };
+  let forwardCfg = { enabled: false, channels: [] };
 
   function fwdStatus(text, cls) {
     const el = $('fwd-status');
-    el.className = 'small mt-2 ' + (cls || 'text-secondary');
+    el.className = 'small mt-3 ' + (cls || 'text-secondary');
     el.textContent = text;
+  }
+
+  function fwdChannel(id) {
+    return (forwardCfg.channels || []).filter(function (c) { return c.id === id; })[0] || null;
+  }
+
+  function renderForward() {
+    $('fwd-enabled').checked = !!forwardCfg.enabled;
+    const list = $('fwd-list');
+    const chans = forwardCfg.channels || [];
+    if (!chans.length) {
+      list.innerHTML = '<div class="col-12 text-center text-secondary small py-3">还没有转发渠道，点击「新增渠道」添加</div>';
+      return;
+    }
+    list.innerHTML = chans.map(function (ch) {
+      const type = FWD_TYPE_NAME[ch.type] || ch.type || '渠道';
+      const summary = ch.type === 'email'
+        ? (ch.host || '-') + ' → ' + (ch.to || '-')
+        : (ch.url || '未配置 Webhook');
+      return '<div class="col-md-6">' +
+        '<div class="card h-100"><div class="card-body">' +
+        '<div class="d-flex align-items-center gap-2">' +
+        '<span class="badge bg-blue-lt">' + escHtml(type) + '</span>' +
+        '<b class="text-truncate">' + escHtml(ch.name || type) + '</b>' +
+        '<div class="ms-auto btn-list flex-nowrap">' +
+        '<button class="btn btn-sm btn-outline-secondary cq-icon-btn" data-fwd-edit="' + escHtml(ch.id) + '" title="编辑"><i class="ti ti-pencil"></i></button>' +
+        '<button class="btn btn-sm btn-outline-danger cq-icon-btn" data-fwd-del="' + escHtml(ch.id) + '" title="删除"><i class="ti ti-trash"></i></button>' +
+        '</div></div>' +
+        '<div class="text-secondary small mt-2 text-truncate" title="' + escHtml(summary) + '">' + escHtml(summary) + '</div>' +
+        '<label class="form-check form-switch mt-2 mb-0">' +
+        '<input class="form-check-input" type="checkbox" data-fwd-toggle="' + escHtml(ch.id) + '"' + (ch.enabled ? ' checked' : '') + '>' +
+        '<span class="form-check-label small">启用</span></label>' +
+        '</div></div></div>';
+    }).join('');
+  }
+
+  async function persistForward(okMsg) {
+    await CQAPI.forwardSet({ enabled: forwardCfg.enabled, channels: forwardCfg.channels });
+    if (okMsg) toast(okMsg, 'success');
   }
 
   async function loadForward() {
     try {
       const r = await CQAPI.forward();
-      fwdCfgToForm(r.config || {});
+      const cfg = r.config || {};
+      forwardCfg = {
+        enabled: !!cfg.enabled,
+        channels: Array.isArray(cfg.channels) ? cfg.channels : []
+      };
+      renderForward();
       const st = r.state || {};
       const bits = [];
       if (st.last_id) bits.push('游标 #' + st.last_id);
@@ -833,43 +832,118 @@
       }
       const log = r.log || [];
       if (log.length) bits.push('最近日志：' + log[log.length - 1]);
-      fwdStatus(bits.join(' · ') || '尚未产生转发记录', 'text-secondary mt-2');
+      fwdStatus(bits.join(' · ') || '尚未产生转发记录');
     } catch (e) {
-      fwdStatus((e && e.message) || '读取转发配置失败', 'text-danger mt-2');
+      fwdStatus((e && e.message) || '读取转发配置失败', 'text-danger');
     }
   }
 
   async function saveForward() {
-    const btn = $('fwd-save');
-    btn.disabled = true;
+    try { await persistForward('转发配置已保存'); }
+    catch (e) { fwdStatus((e && e.message) || '保存失败', 'text-danger'); }
+  }
+
+  function fwdToggleFields() {
+    const email = $('fwd-type').value === 'email';
+    $('fwd-fields-email').classList.toggle('d-none', !email);
+    $('fwd-fields-webhook').classList.toggle('d-none', email);
+  }
+
+  function openFwdModal(ch) {
+    ch = ch || {};
+    $('fwd-modal-title').textContent = ch.id ? '编辑转发渠道' : '新增转发渠道';
+    $('fwd-edit-id').value = ch.id || '';
+    $('fwd-type').value = ch.type || 'dingtalk';
+    $('fwd-name').value = ch.name || '';
+    $('fwd-url').value = ch.url || '';
+    $('fwd-secret').value = ch.secret || '';
+    $('fwd-mail-host').value = ch.host || '';
+    $('fwd-mail-port').value = ch.port || 465;
+    $('fwd-mail-tls').value = ch.tls || 'ssl';
+    $('fwd-mail-user').value = ch.user || '';
+    $('fwd-mail-pass').value = ch.pass || '';
+    $('fwd-mail-from').value = ch.from || '';
+    $('fwd-mail-to').value = ch.to || '';
+    $('fwd-modal-error').textContent = '';
+    fwdToggleFields();
+    bootstrap.Modal.getOrCreateInstance($('fwd-modal')).show();
+  }
+
+  async function saveFwdChannel() {
+    const type = $('fwd-type').value;
+    const name = $('fwd-name').value.trim();
+    const id = $('fwd-edit-id').value;
+    const err = $('fwd-modal-error');
+    const ch = {
+      id: id || ('c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)),
+      type: type, name: name || FWD_TYPE_NAME[type], enabled: true
+    };
+    if (type === 'email') {
+      ch.host = $('fwd-mail-host').value.trim();
+      ch.port = Number($('fwd-mail-port').value) || 465;
+      ch.tls = $('fwd-mail-tls').value;
+      ch.user = $('fwd-mail-user').value.trim();
+      ch.pass = $('fwd-mail-pass').value;
+      ch.from = $('fwd-mail-from').value.trim();
+      ch.to = $('fwd-mail-to').value.trim();
+      if (!ch.host || !ch.from || !ch.to) {
+        err.textContent = '请填写 SMTP 主机、发件人和收件人';
+        return;
+      }
+    } else {
+      ch.url = $('fwd-url').value.trim();
+      ch.secret = $('fwd-secret').value.trim();
+      if (!/^https?:\/\/\S+$/.test(ch.url)) {
+        err.textContent = '请填写以 http(s):// 开头的 Webhook 地址';
+        return;
+      }
+    }
+    const idx = (forwardCfg.channels || []).findIndex(function (c) { return c.id === id; });
+    if (idx >= 0) {
+      ch.enabled = forwardCfg.channels[idx].enabled !== false;
+      forwardCfg.channels[idx] = ch;
+    } else {
+      forwardCfg.channels.push(ch);
+    }
     try {
-      await CQAPI.forwardSet(fwdCfgFromForm());
-      toast('转发配置已保存', 'success');
-      loadForward();
+      await persistForward(id ? '渠道已更新' : '渠道已添加');
+      bootstrap.Modal.getOrCreateInstance($('fwd-modal')).hide();
+      renderForward();
     } catch (e) {
-      fwdStatus((e && e.message) || '保存失败', 'text-danger mt-2');
-    } finally {
-      btn.disabled = false;
+      err.textContent = (e && e.message) || '保存失败';
     }
   }
 
+  async function deleteFwdChannel(id) {
+    const ch = fwdChannel(id);
+    const ok = await confirmDialog('删除转发渠道',
+      '确定删除「' + ((ch && ch.name) || '该渠道') + '」？保存后不再向它转发。', '删除');
+    if (!ok) return;
+    forwardCfg.channels = forwardCfg.channels.filter(function (c) { return c.id !== id; });
+    try { await persistForward('渠道已删除'); renderForward(); }
+    catch (e) { fwdStatus((e && e.message) || '删除失败', 'text-danger'); }
+  }
+
   async function testForward() {
+    const ok = await confirmDialog('发送测试消息',
+      '将向所有已启用的转发渠道发送一条测试消息，确定继续？', '发送');
+    if (!ok) return;
     const btn = $('fwd-test');
     btn.disabled = true;
-    fwdStatus('正在发送测试消息…', 'text-secondary mt-2');
+    fwdStatus('正在发送测试消息…');
     try {
       const r = await CQAPI.forwardTest();
-      if (!r.ok) { fwdStatus(r.error || '测试失败', 'text-danger mt-2'); return; }
-      const labels = { dingtalk: '钉钉', feishu: '飞书', email: '邮件' };
-      const names = Object.keys(r.results || {});
-      const allOk = names.every(function (name) { return r.results[name] && r.results[name].ok; });
-      const parts = names.map(function (name) {
-        const x = r.results[name] || {};
-        return labels[name] + (x.ok ? ' 成功' : ' 失败：' + (x.message || ''));
+      if (!r.ok) { fwdStatus(r.error || '测试失败', 'text-danger'); return; }
+      const keys = Object.keys(r.results || {});
+      const allOk = keys.every(function (k) { return r.results[k] && r.results[k].ok; });
+      const parts = keys.map(function (k) {
+        const x = r.results[k] || {};
+        const label = x.name || FWD_TYPE_NAME[x.type] || k;
+        return label + (x.ok ? ' 成功' : ' 失败：' + (x.message || ''));
       });
       fwdStatus(parts.join('；') || '没有启用的渠道', allOk ? 'text-success' : 'text-danger');
     } catch (e) {
-      fwdStatus((e && e.message) || '测试失败', 'text-danger mt-2');
+      fwdStatus((e && e.message) || '测试失败', 'text-danger');
     } finally {
       btn.disabled = false;
     }
@@ -1443,6 +1517,29 @@
     $('qos-refresh').addEventListener('click', loadQos);
     $('fwd-save').addEventListener('click', saveForward);
     $('fwd-test').addEventListener('click', testForward);
+    $('fwd-add').addEventListener('click', function () { openFwdModal(null); });
+    $('fwd-type').addEventListener('change', fwdToggleFields);
+    $('fwd-modal-save').addEventListener('click', saveFwdChannel);
+    $('fwd-enabled').addEventListener('change', async function () {
+      forwardCfg.enabled = this.checked;
+      try { await persistForward('自动转发已' + (this.checked ? '启用' : '停用')); }
+      catch (e) { fwdStatus((e && e.message) || '保存失败', 'text-danger'); }
+    });
+    $('fwd-list').addEventListener('click', function (ev) {
+      const ed = ev.target.closest('[data-fwd-edit]');
+      const del = ev.target.closest('[data-fwd-del]');
+      if (ed) openFwdModal(fwdChannel(ed.getAttribute('data-fwd-edit')));
+      else if (del) deleteFwdChannel(del.getAttribute('data-fwd-del'));
+    });
+    $('fwd-list').addEventListener('change', async function (ev) {
+      const cb = ev.target.closest('[data-fwd-toggle]');
+      if (!cb) return;
+      const ch = fwdChannel(cb.getAttribute('data-fwd-toggle'));
+      if (!ch) return;
+      ch.enabled = cb.checked;
+      try { await persistForward('渠道已' + (cb.checked ? '启用' : '停用')); }
+      catch (e) { fwdStatus((e && e.message) || '保存失败', 'text-danger'); }
+    });
     $('sms-select-all').addEventListener('change', function () {
       const on = this.checked;
       document.querySelectorAll('[data-sms-select]').forEach(function (cb) { cb.checked = on; });

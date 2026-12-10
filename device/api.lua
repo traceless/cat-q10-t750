@@ -1203,9 +1203,27 @@ local FWD_CFG = "/data/catq10/forward.json"
 local FWD_STATE = "/data/catq10/forward_state.json"
 local FWD_LOG = "/data/catq10/forward.log"
 
+local FWD_TYPE_NAME = { dingtalk = "钉钉", feishu = "飞书", email = "邮件" }
+
+-- 兼容旧版固定三渠道配置，统一转成 channels 列表
+local function fwd_norm(cfg)
+	if type(cfg) ~= "table" then return { enabled = false, channels = {} } end
+	if type(cfg.channels) == "table" then return cfg end
+	local list = {}
+	for _, name in ipairs({ "dingtalk", "feishu", "email" }) do
+		local ch = cfg[name]
+		if type(ch) == "table" then
+			ch.id = ch.id or ("legacy-" .. name)
+			ch.type = name
+			ch.name = ch.name or FWD_TYPE_NAME[name]
+			list[#list + 1] = ch
+		end
+	end
+	return { enabled = cfg.enabled and true or false, channels = list }
+end
+
 if m == "forward" then
-	local cfg = jsonc.parse(rf(FWD_CFG))
-	if type(cfg) ~= "table" then cfg = {} end
+	local cfg = fwd_norm(jsonc.parse(rf(FWD_CFG)))
 	local st = jsonc.parse(rf(FWD_STATE))
 	if type(st) ~= "table" then st = {} end
 	local lines = {}
@@ -1218,7 +1236,10 @@ end
 
 if m == "forward_set" then
 	local cfg = req_body.config
-	if type(cfg) ~= "table" then fail("配置格式错误", 400) return end
+	if type(cfg) ~= "table" or type(cfg.channels) ~= "table" then
+		fail("配置格式错误", 400) return
+	end
+	if #cfg.channels > 20 then fail("最多支持 20 个转发渠道", 400) return end
 
 	local function str(v, max)
 		if type(v) ~= "string" then return "" end
@@ -1230,39 +1251,47 @@ if m == "forward_set" then
 		return v ~= nil and v:match("^https?://%S+$") ~= nil
 	end
 
-	local clean = { enabled = cfg.enabled and true or false }
-	for _, name in ipairs({ "dingtalk", "feishu" }) do
-		local ch = cfg[name]
-		if type(ch) ~= "table" then ch = {} end
-		local url = str(ch.url, 500)
-		local secret = str(ch.secret, 200)
-		if not url or not secret then fail("Webhook 或密钥过长", 400) return end
-		clean[name] = { enabled = ch.enabled and true or false, url = url, secret = secret }
-		if clean[name].enabled and not is_url(url) then
-			fail(name .. " 需要填写 http(s) Webhook 地址", 400) return
+	local clean = { enabled = cfg.enabled and true or false, channels = {} }
+	for i, ch in ipairs(cfg.channels) do
+		if type(ch) ~= "table" then fail("渠道格式错误", 400) return end
+		local ctype = ch.type
+		if ctype ~= "dingtalk" and ctype ~= "feishu" and ctype ~= "email" then
+			fail("不支持的渠道类型", 400) return
 		end
-	end
+		local id = str(ch.id, 40) or ""
+		if id == "" or not id:match("^[%w_%-]+$") then id = "ch" .. i end
+		local name = str(ch.name, 60) or ""
+		if name == "" then name = FWD_TYPE_NAME[ctype] .. " " .. i end
+		local item = { id = id, type = ctype, name = name, enabled = ch.enabled and true or false }
 
-	local em = cfg.email
-	if type(em) ~= "table" then em = {} end
-	local host = str(em.host, 200)
-	local from = str(em.from, 200)
-	local to = str(em.to, 500)
-	local user = str(em.user, 200)
-	local pass = str(em.pass, 200)
-	if not host or not from or not to or not user or not pass then
-		fail("邮件配置过长", 400) return
-	end
-	local port = tonumber(em.port) or 465
-	if port < 1 or port > 65535 then fail("SMTP 端口无效", 400) return end
-	local tls = em.tls
-	if tls ~= "ssl" and tls ~= "starttls" and tls ~= "none" then tls = "ssl" end
-	clean.email = {
-		enabled = em.enabled and true or false, host = host, port = port,
-		tls = tls, user = user, pass = pass, from = from, to = to
-	}
-	if clean.email.enabled and (host == "" or from == "" or to == "") then
-		fail("邮件渠道需要填写 SMTP 主机、发件人和收件人", 400) return
+		if ctype == "email" then
+			local host = str(ch.host, 200)
+			local from = str(ch.from, 200)
+			local to = str(ch.to, 500)
+			local user = str(ch.user, 200)
+			local pass = str(ch.pass, 200)
+			if not host or not from or not to or not user or not pass then
+				fail("邮件配置过长", 400) return
+			end
+			local port = tonumber(ch.port) or 465
+			if port < 1 or port > 65535 then fail("SMTP 端口无效", 400) return end
+			local tls = ch.tls
+			if tls ~= "ssl" and tls ~= "starttls" and tls ~= "none" then tls = "ssl" end
+			item.host, item.port, item.tls = host, port, tls
+			item.user, item.pass, item.from, item.to = user, pass, from, to
+			if item.enabled and (host == "" or from == "" or to == "") then
+				fail("「" .. name .. "」需要填写 SMTP 主机、发件人和收件人", 400) return
+			end
+		else
+			local url = str(ch.url, 500)
+			local secret = str(ch.secret, 200)
+			if not url or not secret then fail("Webhook 或密钥过长", 400) return end
+			item.url, item.secret = url, secret
+			if item.enabled and not is_url(url) then
+				fail("「" .. name .. "」需要填写 http(s) Webhook 地址", 400) return
+			end
+		end
+		clean.channels[#clean.channels + 1] = item
 	end
 
 	local f = io.open(FWD_CFG, "w")
@@ -1271,12 +1300,12 @@ if m == "forward_set" then
 	f:close()
 	os.execute("chmod 600 " .. FWD_CFG)
 
-	local chans = {}
-	for _, name in ipairs({ "dingtalk", "feishu", "email" }) do
-		if clean[name].enabled then chans[#chans + 1] = name end
+	local names = {}
+	for _, ch in ipairs(clean.channels) do
+		if ch.enabled then names[#names + 1] = ch.name end
 	end
 	audit("forward.set", (clean.enabled and "on" or "off") ..
-		" channels=" .. table.concat(chans, ","))
+		" channels=" .. table.concat(names, ","))
 	out({ ok = true, message = "转发配置已保存" })
 	return
 end
