@@ -109,18 +109,31 @@
     'traffic.reset': '重置流量统计',
     'imei.set': '修改 IMEI',
     'imei.set_fail': '修改 IMEI 失败',
+    'login.ok': '登录成功',
+    'login.fail': '登录失败',
     'system.reboot': '重启设备'
   };
 
   let auditEntries = [];
   let auditPage = 1;
+  let auditFilter = '';
   const AUDIT_PAGE_SIZE = 10;
 
+  function filteredAudit() {
+    const kw = auditFilter.trim().toLowerCase();
+    if (!kw) return auditEntries;
+    return auditEntries.filter(function (e) {
+      return ((e.action || '') + ' ' + (AUDIT_LABEL[e.action] || '') + ' ' +
+        (e.detail || '') + ' ' + (e.user || '')).toLowerCase().indexOf(kw) >= 0;
+    });
+  }
+
   function renderAudit() {
-    const pages = Math.max(1, Math.ceil(auditEntries.length / AUDIT_PAGE_SIZE));
+    const list = filteredAudit();
+    const pages = Math.max(1, Math.ceil(list.length / AUDIT_PAGE_SIZE));
     auditPage = Math.min(Math.max(1, auditPage), pages);
     const start = (auditPage - 1) * AUDIT_PAGE_SIZE;
-    const rows = auditEntries.slice(start, start + AUDIT_PAGE_SIZE).map(function (e) {
+    const rows = list.slice(start, start + AUDIT_PAGE_SIZE).map(function (e) {
       const d = new Date(Number(e.ts) * 1000);
       const time = isNaN(d.getTime()) ? '-' : d.toLocaleString('zh-CN', { hour12: false });
       return '<tr><td class="text-nowrap">' + escHtml(time) + '</td><td>' +
@@ -131,7 +144,7 @@
     $('sys-audit').innerHTML = rows ||
       '<tr><td colspan="4" class="text-center text-secondary py-4">暂无审计记录</td></tr>';
     $('sys-audit-info').textContent = '第 ' + auditPage + ' / ' + pages +
-      ' 页 · 共 ' + auditEntries.length + ' 条';
+      ' 页 · 共 ' + list.length + ' 条';
     $('sys-audit-prev').disabled = auditPage <= 1;
     $('sys-audit-next').disabled = auditPage >= pages;
   }
@@ -157,6 +170,11 @@
     $('qos-refresh').addEventListener('click', loadQos);
     $('sys-log-refresh').addEventListener('click', loadLogs);
     $('sys-audit-refresh').addEventListener('click', loadAudit);
+    $('sys-audit-filter').addEventListener('input', function () {
+      auditFilter = this.value;
+      auditPage = 1;
+      renderAudit();
+    });
     $('sys-audit-prev').addEventListener('click', function () { auditPage--; renderAudit(); });
     $('sys-audit-next').addEventListener('click', function () { auditPage++; renderAudit(); });
     let imeiModal = null;

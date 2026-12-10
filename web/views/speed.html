@@ -20,6 +20,14 @@
                         <option value="huawei">华为云镜像</option>
                       </select>
                     </div>
+                    <div class="mb-3" id="speed-streams-box">
+                      <label class="form-label">并发连接数</label>
+                      <select class="form-select" id="speed-streams">
+                        <option value="4">4 流（推荐，多镜像并发）</option>
+                        <option value="2">2 流</option>
+                        <option value="1">1 流（单连接）</option>
+                      </select>
+                    </div>
                     <div id="speed-iperf" class="d-none">
                     <div class="mb-3">
                       <label class="form-label">iperf3 服务器</label>

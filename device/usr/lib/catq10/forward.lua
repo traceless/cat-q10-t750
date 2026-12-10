@@ -304,6 +304,8 @@ local function poll()
 		end
 	end
 
+	-- 新短信先入待发队列，按渠道独立记录成功状态：某渠道失败时下次只补发它
+	st.pending = type(st.pending) == "table" and st.pending or {}
 	local max_id = st.last_id
 	for _, g in ipairs(groups) do
 		local top = g[#g].id
@@ -323,16 +325,67 @@ local function poll()
 				for _, seg in ipairs(g) do parts[#parts + 1] = seg.content or "" end
 				content = table.concat(parts)
 			end
-			send_all(cfg, build_text({ phone = phone, time = time, content = content }),
-				"Cat Q10 短信：" .. phone)
+			st.pending[#st.pending + 1] = {
+				id = top, phone = phone, time = time, content = content, sent = {}
+			}
 			max_id = top
 		end
 	end
 	if max_id ~= st.last_id then
 		st.last_id = max_id
 		st.last_ts = os.time()
-		save_state(st)
 	end
+
+	local chs = {}
+	for i, ch in ipairs(channels(cfg)) do
+		if type(ch) == "table" and ch.enabled then
+			chs[#chs + 1] = {
+				key = tostring(ch.id or ((ch.type or "ch") .. ":" .. (ch.name or i))),
+				ch = ch
+			}
+		end
+	end
+
+	local remain = {}
+	for _, item in ipairs(st.pending) do
+		local text = build_text(item)
+		local subject = "Cat Q10 短信：" .. item.phone
+		item.sent = type(item.sent) == "table" and item.sent or {}
+		for _, c in ipairs(chs) do
+			if not item.sent[c.key] then
+				local t = c.ch.type
+				local ok, msg
+				if t == "dingtalk" then
+					ok, msg = send_dingtalk(c.ch, text)
+				elseif t == "feishu" then
+					ok, msg = send_feishu(c.ch, text)
+				elseif t == "email" then
+					ok, msg = send_email(c.ch, subject, text)
+				else
+					ok, msg = false, "未知渠道类型"
+				end
+				if ok then
+					item.sent[c.key] = true
+					log("OK " .. (c.ch.name or t) .. " id=" .. item.id)
+				else
+					log("FAIL " .. (c.ch.name or t) .. " id=" .. item.id .. " " .. (msg or ""))
+				end
+			end
+		end
+		item.tries = (item.tries or 0) + 1
+		local done = #chs > 0
+		for _, c in ipairs(chs) do
+			if not item.sent[c.key] then done = false end
+		end
+		if done then
+			log("DONE id=" .. item.id)
+		elseif item.tries < 20 then
+			remain[#remain + 1] = item
+		end
+	end
+	while #remain > 50 do table.remove(remain, 1) end
+	st.pending = remain
+	save_state(st)
 end
 
 local function test_mode()

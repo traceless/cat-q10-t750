@@ -62,6 +62,10 @@
                   <div class="card-header">
                     <h3 class="card-title">审计日志</h3>
                     <div class="card-actions">
+                      <input class="form-control form-control-sm me-1" id="sys-audit-filter"
+                        placeholder="筛选操作/详情" style="width:150px" autocomplete="off">
+                      <a class="btn btn-sm btn-outline-secondary me-1" id="sys-audit-export"
+                        href="/cgi-bin/api.lua?m=audit_csv">导出 CSV</a>
                       <button class="btn btn-sm btn-outline-secondary" id="sys-audit-refresh">刷新</button>
                     </div>
                   </div>

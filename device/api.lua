@@ -17,8 +17,15 @@ local function env(k)
 	return os.getenv(k) or ""
 end
 
-local function sh(cmd)
-	local f = io.popen(cmd .. " 2>/dev/null")
+local function sh(cmd, secs)
+	local full = cmd .. " 2>/dev/null"
+	if secs then
+		-- 后台看门狗：命令超过 secs 秒未结束则强杀，避免 modem 无响应拖死 CGI
+		full = "( " .. cmd .. " ) 2>/dev/null & P=$!; " ..
+			"( sleep " .. secs .. "; kill -9 $P 2>/dev/null ) >/dev/null 2>&1 & W=$!; " ..
+			"wait $P; kill $W 2>/dev/null"
+	end
+	local f = io.popen(full)
 	if not f then return "" end
 	local out = f:read("*a") or ""
 	f:close()
@@ -263,7 +270,7 @@ local function build_status()
 		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
 			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
 		"echo @@UNAME@@; uname -r"
-	}, "\n") .. "\n)")
+	}, "\n") .. "\n)", 25)
 
 	local sec, cur = {}, nil
 	for line in batch:gmatch("[^\r\n]+") do
@@ -430,8 +437,31 @@ local function build_status()
 			end
 			return {}
 		end)(),
-		server_time = os.date("%Y-%m-%d %H:%M:%S")
+		server_time = os.date("%Y-%m-%d %H:%M:%S"),
+		stale = (part("WS") == "" or part("CI") == "")
 	}
+end
+
+-- ---------------------------------------------------------------- 审计
+
+local AUDIT_FILE = "/data/catq10/audit.log"
+local AUDIT_MAX = 100
+
+local function audit(action, detail, who)
+	local lines = {}
+	for line in rf(AUDIT_FILE):gmatch("[^\r\n]+") do
+		lines[#lines + 1] = line
+	end
+	lines[#lines + 1] = jsonc.stringify({
+		ts = os.time(), user = who or user or "-", ip = env("REMOTE_ADDR"),
+		action = action, detail = detail or ""
+	})
+	while #lines > AUDIT_MAX do table.remove(lines, 1) end
+	local h = io.open(AUDIT_FILE, "w")
+	if h then
+		h:write(table.concat(lines, "\n") .. "\n")
+		h:close()
+	end
 end
 
 -- ---------------------------------------------------------------- 处理
@@ -456,6 +486,7 @@ if m == "login" then
 
 	if type(login) ~= "table" or type(login.ubus_rpc_session) ~= "string" then
 		sh("sleep 1")
+		audit("login.fail", tostring(u), tostring(u))
 		fail("用户名或密码错误", 400)
 		return
 	end
@@ -468,6 +499,7 @@ if m == "login" then
 	})
 
 	io.write("Set-Cookie: sysauth=" .. nsid .. "; path=/; SameSite=Strict; HttpOnly\r\n")
+	audit("login.ok", u, u)
 	out({ ok = true, user = u, token = token })
 	return
 end
@@ -491,28 +523,6 @@ if method_is("POST") then
 	if t ~= csrf then
 		fail("CSRF 校验失败，请刷新页面", 403)
 		return
-	end
-end
-
--- ---------------------------------------------------------------- 审计
-
-local AUDIT_FILE = "/data/catq10/audit.log"
-local AUDIT_MAX = 100
-
-local function audit(action, detail)
-	local lines = {}
-	for line in rf(AUDIT_FILE):gmatch("[^\r\n]+") do
-		lines[#lines + 1] = line
-	end
-	lines[#lines + 1] = jsonc.stringify({
-		ts = os.time(), user = user or "-",
-		action = action, detail = detail or ""
-	})
-	while #lines > AUDIT_MAX do table.remove(lines, 1) end
-	local h = io.open(AUDIT_FILE, "w")
-	if h then
-		h:write(table.concat(lines, "\n") .. "\n")
-		h:close()
 	end
 end
 
@@ -1676,6 +1686,8 @@ if m == "speed_start" then
 	node = SPEED_NODES[node] and node or "tuna"
 
 	if dur < 3 or dur > 15 then fail("时长不合法", 400) return end
+	local streams = tonumber(body.streams) or 4
+	if streams < 1 then streams = 1 elseif streams > 4 then streams = 4 end
 	if mode == "iperf" then
 		if not host:match("^[%w%.%-:]+$") or #host > 100 then
 			fail("测速服务器地址不合法", 400)
@@ -1691,21 +1703,40 @@ if m == "speed_start" then
 	os.remove(SPEED_DONE)
 	local f = io.open(SPEED_META, "w")
 	if f then
-		f:write(host .. "\t" .. port .. "\t" .. dir .. "\t" .. dur .. "\t" .. os.time() .. "\t" .. mode .. "\t" .. node)
+		f:write(host .. "\t" .. port .. "\t" .. dir .. "\t" .. dur .. "\t" .. os.time() .. "\t" .. mode .. "\t" .. node .. "\t" .. streams)
 		f:close()
 	end
 
 	local script
 	if mode == "http" then
-		if dir == "up" then
-			script = "dd if=/dev/zero of=/tmp/cq10_speed.up bs=1024 count=1024 2>/dev/null; " ..
-				"curl -s -o /dev/null -w '%{speed_upload} %{size_upload} %{time_total}' --max-time " .. (dur + 5) ..
-				" -X POST --data-binary @/tmp/cq10_speed.up 'https://speed.cloudflare.com/__up' >" .. SPEED_JSON ..
-				" 2>&1; rm -f /tmp/cq10_speed.up"
-		else
-			script = "curl -s -o /dev/null -w '%{speed_download} %{size_download} %{time_total}' --max-time " .. (dur + 5) ..
-				" " .. shq(node_info.url) .. " >" .. SPEED_JSON .. " 2>&1"
+		-- 多流并发：下行跨镜像、上行多连接，尽量打满带宽；单流受单服务器限速影响大
+		local urls = { node_info.url }
+		for _, k in ipairs({ "tuna", "ustc", "aliyun", "huawei" }) do
+			if k ~= node and #urls < streams then
+				table.insert(urls, SPEED_NODES[k].url)
+			end
 		end
+		while #urls < streams do table.insert(urls, node_info.url) end
+
+		local jobs = {}
+		if dir == "up" then
+			script = "dd if=/dev/zero of=/tmp/cq10_speed.up bs=1024 count=8192 2>/dev/null; "
+			for i = 1, streams do
+				jobs[#jobs + 1] = "curl -s -o /dev/null -w '%{size_upload} %{time_total}\\n' " ..
+					"--max-time " .. (dur + 5) .. " -X POST --data-binary @/tmp/cq10_speed.up " ..
+					"'https://speed.cloudflare.com/__up' >/tmp/cq10_spd_" .. i .. " 2>&1 &"
+			end
+		else
+			script = ""
+			for i = 1, streams do
+				jobs[#jobs + 1] = "curl -s -o /dev/null -w '%{size_download} %{time_total}\\n' " ..
+					"--max-time " .. (dur + 5) .. " " .. shq(urls[i]) ..
+					" >/tmp/cq10_spd_" .. i .. " 2>&1 &"
+			end
+		end
+		script = "rm -f /tmp/cq10_spd_*; " .. script .. table.concat(jobs, " ") .. " wait; " ..
+			"awk '{b+=$1; if($2>t)t=$2} END {print b, t}' /tmp/cq10_spd_* >" .. SPEED_JSON .. " 2>&1; " ..
+			"rm -f /tmp/cq10_spd_* /tmp/cq10_speed.up"
 		script = script .. "; touch " .. SPEED_DONE
 		os.execute("( " .. script .. " ) >/dev/null 2>&1 &")
 	else
@@ -1718,7 +1749,7 @@ if m == "speed_start" then
 		os.execute("( " .. script .. " ) >/dev/null 2>&1 &")
 	end
 
-	out({ ok = true, running = true, mode = mode, host = host, port = port, direction = dir, node = node })
+	out({ ok = true, running = true, mode = mode, host = host, port = port, direction = dir, node = node, streams = streams })
 	return
 end
 
@@ -1755,25 +1786,33 @@ end
 if m == "speed_status" then
 	local running = speed_running()
 	local meta = rf(SPEED_META)
-	local host, port, dir, dur, started, mode, node =
-		meta:match("([^\t]*)\t(%d+)\t(%w+)\t(%d+)\t(%d+)\t(%w*)\t?(%w*)")
+	local host, port, dir, dur, started, mode, node, streams =
+		meta:match("([^\t]*)\t(%d+)\t(%w+)\t(%d+)\t(%d+)\t(%w*)\t([%w]*)\t?(%d*)")
 	mode = mode or "iperf"
 	local result = {
 		ok = true, running = running, mode = mode,
 		host = host,
 		port = tonumber(port), direction = dir,
 		duration = tonumber(dur), started = tonumber(started),
-		node = (node ~= "" and node) or "tuna"
+		node = (node ~= "" and node) or "tuna",
+		streams = tonumber(streams) or 1
 	}
 
 	if not running and rf(SPEED_JSON) ~= "" then
 		if mode == "http" then
-			local speed, size = rf(SPEED_JSON):match("^(%d+%.?%d*)%s+(%d+)")
-			if speed and tonumber(speed) > 0 then
-				result[dir == "up" and "upload" or "download"] = tonumber(speed) * 8
-				result.bytes = tonumber(size)
+			-- 多流结果：总字节数 + 最长耗时
+			local bytes, secs = rf(SPEED_JSON):match("^(%d+)%s+([%d%.]+)")
+			if bytes and tonumber(bytes) > 0 and (tonumber(secs) or 0) > 0 then
+				result[dir == "up" and "upload" or "download"] = tonumber(bytes) * 8 / tonumber(secs)
+				result.bytes = tonumber(bytes)
 			else
-				result.error = "测速失败（网络不可达或被中断）"
+				local speed, size = rf(SPEED_JSON):match("^(%d+%.?%d*)%s+(%d+)")
+				if speed and tonumber(speed) > 0 then
+					result[dir == "up" and "upload" or "download"] = tonumber(speed) * 8
+					result.bytes = tonumber(size)
+				else
+					result.error = "测速失败（网络不可达或被中断）"
+				end
 			end
 		else
 			local ok, j = pcall(jsonc.parse, rf(SPEED_JSON))
@@ -1942,6 +1981,28 @@ if m == "audit" then
 	return
 end
 
+if m == "audit_csv" then
+	local function c(v)
+		v = tostring(v or ""):gsub('"', '""'):gsub("[\r\n]+", " ")
+		return '"' .. v .. '"'
+	end
+	local rows = { "时间,用户,动作,详情,IP" }
+	for line in rf(AUDIT_FILE):gmatch("[^\r\n]+") do
+		local ok, e = pcall(jsonc.parse, line)
+		if ok and type(e) == "table" then
+			rows[#rows + 1] = table.concat({
+				c(os.date("%Y-%m-%d %H:%M:%S", tonumber(e.ts) or os.time())),
+				c(e.user), c(e.action), c(e.detail), c(e.ip)
+			}, ",")
+		end
+	end
+	io.write("Content-Type: text/csv; charset=utf-8\r\n")
+	io.write('Content-Disposition: attachment; filename="catq10-audit.csv"\r\n')
+	io.write("Cache-Control: no-store\r\n\r\n")
+	io.write(table.concat(rows, "\n") .. "\n")
+	return
+end
+
 if m == "whoami" then
 	out({ ok = true, user = user, token = csrf })
 	return
@@ -1954,13 +2015,19 @@ if m == "status" then
 		return
 	end
 	local ok, res = pcall(build_status)
-	if not ok then
-		fail("读取设备状态失败: " .. tostring(res), 500)
+	if ok and type(res) == "table" then
+		local js = jsonc.stringify(res)
+		cache_write("status", js)
+		out_raw(js)
 		return
 	end
-	local js = jsonc.stringify(res)
-	cache_write("status", js)
-	out_raw(js)
+	-- 构建失败（modem 超时等）时退回上次缓存，避免页面整块空白
+	local _, last = cache_read("status")
+	if last then
+		out_raw(last)
+		return
+	end
+	fail("读取设备状态失败: " .. tostring(res), 500)
 	return
 end
 

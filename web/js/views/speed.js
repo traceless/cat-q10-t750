@@ -45,6 +45,7 @@
     if (s.host) meta = (s.mode === 'http' ? 'HTTP · ' : 'iperf3 · ') + s.host +
       (s.mode === 'http' ? '' : ':' + (s.port || 5201)) +
       ' · ' + (s.direction === 'up' ? '上行' : '下行') + ' · ' + (s.duration || '-') + ' 秒';
+    if (s.mode === 'http' && s.streams) meta += ' · ' + s.streams + ' 流';
     if (s.error) meta += (meta ? ' · ' : '') + s.error;
     $('speed-meta').textContent = meta || '尚未测速';
   }
@@ -90,7 +91,8 @@
       await CQAPI.speedStart({
         mode: mode, host: host, port: port, node: node,
         direction: $('speed-direction').value,
-        duration: Number($('speed-duration').value) || 5
+        duration: Number($('speed-duration').value) || 5,
+        streams: Number($('speed-streams').value) || 4
       });
       toast('测速已开始', 'dark');
       renderSpeed({ running: true, mode: mode, host: host || 'speed.cloudflare.com', port: port });
@@ -129,6 +131,7 @@
     $('speed-mode').addEventListener('change', function () {
       $('speed-iperf').classList.toggle('d-none', this.value !== 'iperf');
       $('speed-http').classList.toggle('d-none', this.value !== 'http');
+      $('speed-streams-box').classList.toggle('d-none', this.value !== 'http');
     });
     $('speed-server').addEventListener('change', function () {
       $('speed-custom').classList.toggle('d-none', this.value !== '__custom__');
