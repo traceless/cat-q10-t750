@@ -152,7 +152,7 @@ body {
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--cq-border);
   margin-bottom: 0;
-  padding: 14px 0;
+  padding: 0 0 14px;
 }
 
 .page-pretitle {
