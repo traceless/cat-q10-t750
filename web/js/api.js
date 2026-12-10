@@ -166,7 +166,7 @@
     },
 
     imeiSet: function (imei) {
-      return request('imei_set', { imei: imei });
+      return request('imei_set', { method: 'POST', body: { imei: imei } });
     },
 
     reboot: function () {
