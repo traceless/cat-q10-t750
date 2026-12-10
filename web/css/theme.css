@@ -676,9 +676,20 @@ body {
 }
 
 .sms-item { display: flex; gap: 12px; align-items: flex-start; }
+.sms-item .sms-check { margin-top: 3px; flex: 0 0 auto; }
 .sms-item .sms-body { flex: 1; min-width: 0; }
 .sms-item .sms-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
 .sms-item .sms-content { color: var(--cq-text); white-space: pre-wrap; word-break: break-word; }
+
+/* 图标按钮：短信卡片内使用，比 btn-sm 更大 */
+.cq-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  font-size: 16px;
+}
 
 /* ---------- 滚动条 ---------- */
 

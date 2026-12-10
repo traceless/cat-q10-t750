@@ -683,20 +683,53 @@
     $('sms-unread').textContent = (smsData.unread || 0) + ' 未读';
     if (!list.length) {
       $('sms-list').innerHTML = '<div class="p-4 text-center text-secondary">收件箱为空</div>';
+      updateSmsBatch();
       return;
     }
     $('sms-list').innerHTML = list.map(function (msg) {
       return '<div class="list-group-item">' +
-        '<div class="sms-item"><div class="sms-body">' +
+        '<div class="sms-item">' +
+        '<input class="form-check-input sms-check" type="checkbox" data-sms-select="' + msg.id + '">' +
+        '<div class="sms-body">' +
         '<div class="sms-head"><b>' + escHtml(msg.phone) + '</b>' +
         (msg.read ? '' : '<span class="badge bg-blue-lt">未读</span>') +
         '<span class="text-secondary small ms-auto">' + escHtml(msg.datetime) + '</span></div>' +
         '<div class="sms-content">' + escHtml(msg.content) + '</div>' +
         '</div><div class="btn-list flex-nowrap">' +
-        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary" data-sms-read="' + msg.id + '" title="标为已读"><i class="ti ti-mail-opened"></i></button>') +
-        '<button class="btn btn-sm btn-outline-danger" data-sms-del="' + msg.id + '" title="删除"><i class="ti ti-trash"></i></button>' +
+        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary cq-icon-btn" data-sms-read="' + msg.id + '" title="标为已读"><i class="ti ti-mail-opened"></i></button>') +
+        '<button class="btn btn-sm btn-outline-danger cq-icon-btn" data-sms-del="' + msg.id + '" title="删除"><i class="ti ti-trash"></i></button>' +
         '</div></div></div>';
     }).join('');
+    updateSmsBatch();
+  }
+
+  function smsSelectedIds() {
+    return Array.prototype.map.call(
+      document.querySelectorAll('[data-sms-select]:checked'),
+      function (cb) { return Number(cb.getAttribute('data-sms-select')); });
+  }
+
+  function updateSmsBatch() {
+    const boxes = document.querySelectorAll('[data-sms-select]');
+    const n = smsSelectedIds().length;
+    const btn = $('sms-del-selected');
+    if (btn) btn.disabled = n === 0;
+    const all = $('sms-select-all');
+    if (all) all.checked = boxes.length > 0 && n === boxes.length;
+  }
+
+  async function deleteSelectedSms() {
+    const ids = smsSelectedIds();
+    if (!ids.length) return;
+    const ok = await confirmDialog('批量删除', '将删除 ' + ids.length + ' 条短信，删除后不可恢复。', '删除');
+    if (!ok) return;
+    let failed = 0;
+    for (let i = 0; i < ids.length; i++) {
+      try { await CQAPI.smsDelete(ids[i]); } catch (e) { failed++; }
+    }
+    await loadSms();
+    if (failed) toast('有 ' + failed + ' 条删除失败', 'danger');
+    else toast('已删除 ' + ids.length + ' 条短信', 'dark');
   }
 
   let smsTimer = null;
@@ -1436,6 +1469,18 @@
     $('qos-refresh').addEventListener('click', loadQos);
     $('fwd-save').addEventListener('click', saveForward);
     $('fwd-test').addEventListener('click', testForward);
+    $('sms-select-all').addEventListener('change', function () {
+      const on = this.checked;
+      document.querySelectorAll('[data-sms-select]').forEach(function (cb) { cb.checked = on; });
+      updateSmsBatch();
+    });
+
+    $('sms-list').addEventListener('change', function (ev) {
+      if (ev.target && ev.target.getAttribute('data-sms-select')) updateSmsBatch();
+    });
+
+    $('sms-del-selected').addEventListener('click', deleteSelectedSms);
+
     $('sms-list').addEventListener('click', async function (ev) {
       const rd = ev.target.closest('[data-sms-read]');
       const del = ev.target.closest('[data-sms-del]');
