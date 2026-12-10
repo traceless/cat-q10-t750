@@ -169,8 +169,8 @@ local function parse_ecell()
 	}
 end
 
--- 解析 cricli get_ca_meas 的 NR 载波测量表（PCC + 可选 SCC1..SCCn）
-local function parse_ca()
+-- 解析 cricli get_ca_meas 的 NR 载波测量表（PCC + SCC1..SCCn 的 RSRP/rank）
+local function parse_ca_meas()
 	local raw = cricli("get_ca_meas")
 	local list = {}
 	for role, pl, rank, brsrp in raw:gmatch(
@@ -186,6 +186,36 @@ local function parse_ca()
 	return list
 end
 
+-- 解析 cricli get_cell_info 的主/辅载波频段、PCI、ARFCN、带宽码
+local function parse_cell_info()
+	local raw = cricli("get_cell_info")
+	local info = { pcc = {}, sccs = {} }
+	info.pcc.band = tonum(raw:match("pcc_band:%s*(%d+)"))
+	info.pcc.pci = tonum(raw:match("pcc_pci:%s*(%d+)"))
+	info.pcc.arfcn = tonum(raw:match("pcc_arfcn:%s*(%d+)"))
+	info.pcc.bw_code = tonum(raw:match("pcc_dl_bandwidth:%s*(%d+)"))
+	local cur
+	for line in raw:gmatch("[^\r\n]+") do
+		if line:find("scc_type:", 1, true) then
+			cur = { role = "SCC" .. (#info.sccs + 1) }
+			info.sccs[#info.sccs + 1] = cur
+		end
+		if cur then
+			local v = tonum(line:match("scc_band:%s*(%d+)"))
+			if v then cur.band = v end
+			v = tonum(line:match("scc_pci:%s*(%d+)"))
+			if v then cur.pci = v end
+			v = tonum(line:match("scc_arfcn:%s*(%d+)"))
+			if v then cur.arfcn = v end
+			v = tonum(line:match("scc_dl_bandwidth:%s*(%d+)"))
+			if v then cur.bw_code = v end
+			v = tonum(line:match("scc_state:%s*(%d+)"))
+			if v then cur.state = v end
+		end
+	end
+	return info
+end
+
 local function read_temp()
 	local raw = sh('for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)"; done')
 	local t = {}
@@ -198,7 +228,6 @@ end
 
 local function build_status()
 	local cell = parse_ecell()
-	local ca_list = parse_ca()
 	local cl = cricli("cell_location")
 
 	local nr = cl:match("NR5G Info[^\r\n]*\r?\n(.-)$") or ""
@@ -216,15 +245,47 @@ local function build_status()
 	local bw = band_raw:match("NR5G%s+(%d+%s*MHz)") or band_raw:match("LTE%s+([%d%.]+%s*MHz)")
 	bw = bw and trim(bw) or nil
 
-	-- get_ca_meas 只给 RSRP/rank，频段与 ARFCN 由主载波信息补齐
-	for _, c in ipairs(ca_list) do
-		if c.role == "PCELL" then
-			c.band = band
-			c.bw = bw and tonum(bw:match("([%d%.]+)"))
-			c.pci = pci
-			c.arfcn = arfcn
-			c.rat = rat ~= "" and rat or nil
+	-- get_ca_meas 只给 RSRP/rank；get_cell_info 给 band/PCI/ARFCN/带宽，按载波序号合并
+	local meas = parse_ca_meas()
+	local ci = parse_cell_info()
+	local ca_list = {}
+	local pcc = {
+		role = "PCELL",
+		rat = rat ~= "" and rat or nil,
+		band = ci.pcc.band or band,
+		pci = ci.pcc.pci or pci,
+		arfcn = ci.pcc.arfcn or arfcn,
+		bw = bw and tonum(bw:match("([%d%.]+)"))
+	}
+	if meas[1] then
+		pcc.rsrp = meas[1].rsrp
+		pcc.rank = meas[1].rank
+		pcc.path_loss = meas[1].path_loss
+	end
+	ca_list[1] = pcc
+
+	for i, s in ipairs(ci.sccs) do
+		local c = {
+			role = s.role,
+			rat = pcc.rat,
+			band = s.band,
+			pci = s.pci,
+			arfcn = s.arfcn,
+			-- 带宽码相同则复用主载波带宽，避免猜错
+			bw = (s.bw_code and ci.pcc.bw_code == s.bw_code) and pcc.bw or nil,
+			state = s.state
+		}
+		local m = meas[i + 1]
+		if m then
+			c.rsrp = m.rsrp
+			c.rank = m.rank
+			c.path_loss = m.path_loss
 		end
+		ca_list[#ca_list + 1] = c
+	end
+	-- get_cell_info 不可用时退回测量表（只有 RSRP）
+	if #ci.sccs == 0 and #meas > 1 then
+		for i = 2, #meas do ca_list[#ca_list + 1] = meas[i] end
 	end
 
 	local att = cricli("attach_state")

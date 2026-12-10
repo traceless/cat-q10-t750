@@ -258,11 +258,10 @@
     const known = names.every(Boolean);
     const bw = list.reduce(function (s, c) { return s + (Number(c.bw) || 0); }, 0);
     if (list.length === 1) return '单载波' + (known && bw ? ' · ' + names[0] + ' ' + bw + ' MHz' : '');
-    if (known) {
-      return '载波聚合 · ' + names.join(' + ') + ' · ' + list.length + 'CC' +
-        (bw ? ' · ' + bw + ' MHz' : '');
-    }
-    return '载波聚合 · ' + list.length + 'CC';
+    const scc = list.slice(1).map(function (c) {
+      return c.role + (c.rsrp ? ' ' + c.rsrp + ' dBm' : '');
+    }).join(' · ');
+    return '载波聚合 · ' + list.length + 'CC' + (scc ? ' · ' + scc : '');
   }
 
   function render(d) {

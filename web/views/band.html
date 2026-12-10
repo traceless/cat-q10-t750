@@ -3,6 +3,31 @@
               <div class="col-12">
                 <div class="card">
                   <div class="card-header">
+                    <h3 class="card-title">载波状态</h3>
+                    <div class="card-actions">
+                      <span class="badge bg-blue-lt" id="ca-badge">单载波</span>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead>
+                          <tr><th>角色</th><th>频段</th><th>PCI</th><th>ARFCN</th><th>带宽</th><th>RSRP</th></tr>
+                        </thead>
+                        <tbody id="ca-body">
+                          <tr><td colspan="6" class="text-center text-secondary py-4">加载中…</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div class="card-footer text-secondary small">
+                    主载波为当前接入小区；出现辅载波时表示载波聚合（CA）已生效。
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
                     <h3 class="card-title">当前已启用频段</h3>
                     <div class="card-actions">
                       <button class="btn btn-sm btn-outline-secondary" id="bands-refresh">
@@ -40,31 +65,6 @@
                     <button class="btn btn-primary" id="band-apply">应用锁定</button>
                     <button class="btn btn-outline-secondary" id="band-restore">恢复全部频段</button>
                     <span class="text-secondary small ms-auto">锁定后 modem 会重新注册，90 秒内未保持将自动还原。</span>
-                  </div>
-                </div>
-              </div>
-              <div class="col-12">
-                <div class="card">
-                  <div class="card-header">
-                    <h3 class="card-title">载波状态</h3>
-                    <div class="card-actions">
-                      <span class="badge bg-blue-lt" id="ca-badge">单载波</span>
-                    </div>
-                  </div>
-                  <div class="card-body p-0">
-                    <div class="table-responsive">
-                      <table class="table table-sm table-vcenter card-table">
-                        <thead>
-                          <tr><th>角色</th><th>频段</th><th>PCI</th><th>ARFCN</th><th>带宽</th><th>RSRP</th></tr>
-                        </thead>
-                        <tbody id="ca-body">
-                          <tr><td colspan="6" class="text-center text-secondary py-4">加载中…</td></tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                  <div class="card-footer text-secondary small">
-                    主载波为当前接入小区；出现辅载波时表示载波聚合（CA）已生效。
                   </div>
                 </div>
               </div>
