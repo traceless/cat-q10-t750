@@ -303,7 +303,7 @@
       dashboard: ['仪表盘', '设备运行状态总览'],
       band: ['锁频与小区', 'LTE / NR5G 频段锁定与 PCI 小区锁定'],
       wifi: ['WiFi', '2.4G / 5G 无线设置'],
-      sms: ['短信', '收发、短信中心与 USSD'],
+      sms: ['短信', '收发与自动转发'],
       traffic: ['流量', '本月用量与套餐限额'],
       speed: ['测速', '多节点带宽与延迟测试'],
       system: ['系统信息', '硬件、WAN、资源与日志'],
@@ -318,7 +318,7 @@
     if (name === 'band') { loadBands(); renderCellLocks(lastCells); }
     if (name === 'wifi') loadWifi();
     if (name === 'sms') {
-      loadSms(); loadForward(); loadSmsc();
+      loadSms(); loadForward();
       if (!smsTimer) smsTimer = setInterval(loadSms, 20000);
     } else if (smsTimer) {
       clearInterval(smsTimer); smsTimer = null;
@@ -687,26 +687,33 @@
       return;
     }
     $('sms-list').innerHTML = list.map(function (msg) {
+      const ids = (msg.ids && msg.ids.length ? msg.ids : [msg.id]).join(',');
       return '<div class="list-group-item">' +
         '<div class="sms-item">' +
-        '<input class="form-check-input sms-check" type="checkbox" data-sms-select="' + msg.id + '">' +
+        '<input class="form-check-input sms-check" type="checkbox" data-sms-select="' + msg.id + '" data-sms-ids="' + ids + '">' +
         '<div class="sms-body">' +
         '<div class="sms-head"><b>' + escHtml(msg.phone) + '</b>' +
         (msg.read ? '' : '<span class="badge bg-blue-lt">未读</span>') +
         '<span class="text-secondary small ms-auto">' + escHtml(msg.datetime) + '</span></div>' +
         '<div class="sms-content">' + escHtml(msg.content) + '</div>' +
         '</div><div class="btn-list flex-nowrap">' +
-        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary cq-icon-btn" data-sms-read="' + msg.id + '" title="标为已读"><i class="ti ti-mail-opened"></i></button>') +
-        '<button class="btn btn-sm btn-outline-danger cq-icon-btn" data-sms-del="' + msg.id + '" title="删除"><i class="ti ti-trash"></i></button>' +
+        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary cq-icon-btn" data-sms-read="' + ids + '" title="标为已读"><i class="ti ti-mail-opened"></i></button>') +
+        '<button class="btn btn-sm btn-outline-danger cq-icon-btn" data-sms-del="' + ids + '" title="删除"><i class="ti ti-trash"></i></button>' +
         '</div></div></div>';
     }).join('');
     updateSmsBatch();
   }
 
+  function parseSmsIds(str) {
+    return (str || '').split(',').filter(function (s) { return s !== ''; });
+  }
+
   function smsSelectedIds() {
-    return Array.prototype.map.call(
-      document.querySelectorAll('[data-sms-select]:checked'),
-      function (cb) { return Number(cb.getAttribute('data-sms-select')); });
+    const ids = [];
+    document.querySelectorAll('[data-sms-select]:checked').forEach(function (cb) {
+      parseSmsIds(cb.getAttribute('data-sms-ids')).forEach(function (id) { ids.push(id); });
+    });
+    return ids;
   }
 
   function updateSmsBatch() {
@@ -873,58 +880,6 @@
       toast('短信已提交', 'success');
     } catch (e) {
       smsHint((e && e.message) || '发送失败', 'danger');
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  /* ---------- 短信中心 / USSD ---------- */
-
-  async function loadSmsc() {
-    try {
-      const r = await CQAPI.smsc();
-      $('smsc-address').value = r.address || '';
-      $('smsc-address').dataset.current = r.address || '';
-      $('smsc-status').textContent = r.address ? '当前：' + r.address : '未读取到短信中心';
-    } catch (e) {
-      $('smsc-status').textContent = (e && e.message) || '读取失败';
-    }
-  }
-
-  async function saveSmsc() {
-    const address = $('smsc-address').value.trim();
-    if (!/^\+?\d{3,20}$/.test(address)) {
-      $('smsc-status').textContent = '短信中心号码格式不正确';
-      return;
-    }
-    if (!confirm('确定把短信中心修改为 ' + address + '？修改错误会导致短信发送失败。')) return;
-    const btn = $('smsc-save');
-    btn.disabled = true;
-    try {
-      const r = await CQAPI.smscSet(address, $('smsc-address').dataset.current || '');
-      $('smsc-address').value = r.address;
-      $('smsc-address').dataset.current = r.address;
-      $('smsc-status').textContent = '已保存：' + r.address;
-      toast('短信中心已更新', 'success');
-    } catch (e) {
-      $('smsc-status').textContent = (e && e.message) || '保存失败';
-    } finally {
-      btn.disabled = false;
-    }
-  }
-
-  async function sendUssd() {
-    const code = $('ussd-code').value.trim();
-    if (!/^[\d*#]{1,32}$/.test(code)) { $('ussd-reply').textContent = 'USSD 代码格式不正确'; return; }
-    if (!confirm('发送 USSD 代码 ' + code + '？运营商可能按次计费。')) return;
-    const btn = $('ussd-send');
-    btn.disabled = true;
-    $('ussd-reply').textContent = '等待网络响应…';
-    try {
-      const r = await CQAPI.ussd(code);
-      $('ussd-reply').textContent = (r.reply && r.reply !== '') ? r.reply : ('状态 ' + r.status + '（无文本回复）');
-    } catch (e) {
-      $('ussd-reply').textContent = (e && e.message) || 'USSD 发送失败';
     } finally {
       btn.disabled = false;
     }
@@ -1462,8 +1417,6 @@
 
     $('sms-send').addEventListener('click', sendSms);
     $('sms-refresh').addEventListener('click', loadSms);
-    $('smsc-save').addEventListener('click', saveSmsc);
-    $('ussd-send').addEventListener('click', sendUssd);
     $('traffic-save').addEventListener('click', saveTraffic);
     $('traffic-reset').addEventListener('click', resetTraffic);
     $('qos-refresh').addEventListener('click', loadQos);
@@ -1485,13 +1438,19 @@
       const rd = ev.target.closest('[data-sms-read]');
       const del = ev.target.closest('[data-sms-del]');
       if (rd) {
-        try { await CQAPI.smsRead(Number(rd.getAttribute('data-sms-read'))); loadSms(); }
-        catch (e) { toast((e && e.message) || '操作失败', 'danger'); }
+        try {
+          for (const id of parseSmsIds(rd.getAttribute('data-sms-read'))) await CQAPI.smsRead(id);
+          loadSms();
+        } catch (e) { toast((e && e.message) || '操作失败', 'danger'); }
       } else if (del) {
-        const id = Number(del.getAttribute('data-sms-del'));
+        const ids = parseSmsIds(del.getAttribute('data-sms-del'));
+        if (!ids.length) return;
         const ok = await confirmDialog('删除短信', '删除后不可恢复，确定删除这条短信？', '删除');
         if (!ok) return;
-        try { await CQAPI.smsDelete(id); loadSms(); toast('已删除', 'dark'); }
+        try {
+          for (const id of ids) await CQAPI.smsDelete(id);
+          loadSms(); toast('已删除', 'dark');
+        }
         catch (e) { toast((e && e.message) || '删除失败', 'danger'); }
       }
     });

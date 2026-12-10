@@ -915,7 +915,56 @@ if m == "sms" then
 				end
 			end
 		end
-		out({ ok = true, messages = list, unread = unread })
+		-- 长短信分片合并：同号码、同时间且 ID 相邻的分片拼为一条
+	local groups = {}
+	for i = 1, #list do
+		local cur = list[i]
+		local g = groups[#groups]
+		local cid = tonumber(cur.id)
+		local pid = g and tonumber(g[#g].id)
+		if g and cid and pid and pid - cid == 1
+			and g[1].phone == cur.phone and g[1].datetime == cur.datetime then
+			g[#g + 1] = cur
+		else
+			groups[#groups + 1] = { cur }
+		end
+	end
+
+	local merged = {}
+	for _, g in ipairs(groups) do
+		if #g == 1 then
+			local m = g[1]
+			merged[#merged + 1] = {
+				id = m.id, ids = { m.id }, phone = m.phone,
+				datetime = m.datetime, read = m.read, content = m.content
+			}
+		else
+			-- 分片到达顺序不固定：长分片在前、短尾片在后，同长按 ID 倒序
+			table.sort(g, function(a, b)
+				local la, lb = #(a.content or ""), #(b.content or "")
+				if la ~= lb then return la > lb end
+				return (tonumber(a.id) or 0) > (tonumber(b.id) or 0)
+			end)
+			local parts, ids, rd = {}, {}, true
+			for _, seg in ipairs(g) do
+				parts[#parts + 1] = seg.content or ""
+				ids[#ids + 1] = seg.id
+				rd = rd and seg.read
+			end
+			merged[#merged + 1] = {
+				id = ids[1], ids = ids, phone = g[1].phone,
+				datetime = g[1].datetime, read = rd,
+				content = table.concat(parts)
+			}
+		end
+	end
+
+	unread = 0
+	for _, msg in ipairs(merged) do
+		if not msg.read then unread = unread + 1 end
+	end
+
+	out({ ok = true, messages = merged, unread = unread })
 	return
 end
 
