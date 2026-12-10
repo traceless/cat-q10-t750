@@ -349,18 +349,21 @@ end
 -- ---------------------------------------------------------------- 审计
 
 local AUDIT_FILE = "/data/catq10/audit.log"
+local AUDIT_MAX = 100
 
 local function audit(action, detail)
-	local f = io.open(AUDIT_FILE, "r")
-	local sz = 0
-	if f then sz = f:seek("end") or 0; f:close() end
-	if sz > 300000 then os.rename(AUDIT_FILE, AUDIT_FILE .. ".1") end
-	local h = io.open(AUDIT_FILE, "a")
+	local lines = {}
+	for line in rf(AUDIT_FILE):gmatch("[^\r\n]+") do
+		lines[#lines + 1] = line
+	end
+	lines[#lines + 1] = jsonc.stringify({
+		ts = os.time(), user = user or "-",
+		action = action, detail = detail or ""
+	})
+	while #lines > AUDIT_MAX do table.remove(lines, 1) end
+	local h = io.open(AUDIT_FILE, "w")
 	if h then
-		h:write(jsonc.stringify({
-			ts = os.time(), user = user or "-",
-			action = action, detail = detail or ""
-		}) .. "\n")
+		h:write(table.concat(lines, "\n") .. "\n")
 		h:close()
 	end
 end
@@ -1708,7 +1711,7 @@ if m == "audit" then
 		local ok, e = pcall(jsonc.parse, line)
 		if ok and type(e) == "table" then table.insert(entries, 1, e) end
 	end
-	while #entries > 200 do table.remove(entries) end
+	while #entries > AUDIT_MAX do table.remove(entries) end
 	out({ ok = true, entries = entries })
 	return
 end

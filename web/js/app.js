@@ -1012,22 +1012,43 @@
     'system.reboot': '重启设备'
   };
 
+  let auditEntries = [];
+  let auditPage = 1;
+  const AUDIT_PAGE_SIZE = 10;
+
+  function renderAudit() {
+    const pages = Math.max(1, Math.ceil(auditEntries.length / AUDIT_PAGE_SIZE));
+    auditPage = Math.min(Math.max(1, auditPage), pages);
+    const start = (auditPage - 1) * AUDIT_PAGE_SIZE;
+    const rows = auditEntries.slice(start, start + AUDIT_PAGE_SIZE).map(function (e) {
+      const d = new Date(Number(e.ts) * 1000);
+      const time = isNaN(d.getTime()) ? '-' : d.toLocaleString('zh-CN', { hour12: false });
+      return '<tr><td class="text-nowrap">' + escHtml(time) + '</td><td>' +
+        escHtml(e.user) + '</td><td class="text-nowrap">' +
+        escHtml(AUDIT_LABEL[e.action] || e.action) + '</td><td class="small text-secondary">' +
+        escHtml(e.detail) + '</td></tr>';
+    }).join('');
+    $('sys-audit').innerHTML = rows ||
+      '<tr><td colspan="4" class="text-center text-secondary py-4">暂无审计记录</td></tr>';
+    $('sys-audit-info').textContent = '第 ' + auditPage + ' / ' + pages +
+      ' 页 · 共 ' + auditEntries.length + ' 条';
+    $('sys-audit-prev').disabled = auditPage <= 1;
+    $('sys-audit-next').disabled = auditPage >= pages;
+  }
+
   async function loadAudit() {
     try {
       const r = await CQAPI.audit();
-      const rows = (r.entries || []).map(function (e) {
-        const d = new Date(Number(e.ts) * 1000);
-        const time = isNaN(d.getTime()) ? '-' : d.toLocaleString('zh-CN', { hour12: false });
-        return '<tr><td class="text-nowrap">' + escHtml(time) + '</td><td>' +
-          escHtml(e.user) + '</td><td class="text-nowrap">' +
-          escHtml(AUDIT_LABEL[e.action] || e.action) + '</td><td class="small text-secondary">' +
-          escHtml(e.detail) + '</td></tr>';
-      }).join('');
-      $('sys-audit').innerHTML = rows ||
-        '<tr><td colspan="4" class="text-center text-secondary py-4">暂无审计记录</td></tr>';
+      auditEntries = r.entries || [];
+      auditPage = 1;
+      renderAudit();
     } catch (e) {
+      auditEntries = [];
       $('sys-audit').innerHTML = '<tr><td colspan="4" class="text-center text-danger py-4">' +
         escHtml((e && e.message) || '读取审计日志失败') + '</td></tr>';
+      $('sys-audit-info').textContent = '-';
+      $('sys-audit-prev').disabled = true;
+      $('sys-audit-next').disabled = true;
     }
   }
 
@@ -1383,6 +1404,8 @@
 
     $('sys-log-refresh').addEventListener('click', loadLogs);
     $('sys-audit-refresh').addEventListener('click', loadAudit);
+    $('sys-audit-prev').addEventListener('click', function () { auditPage--; renderAudit(); });
+    $('sys-audit-next').addEventListener('click', function () { auditPage++; renderAudit(); });
     let imeiModal = null;
     $('sys-imei-edit').addEventListener('click', function () {
       $('imei-input').value = ($('sys-imei').textContent || '').replace(/\D/g, '');
