@@ -256,7 +256,7 @@
     ].filter(Boolean).join(' · ');
 
     const ratMode = d.lock && d.lock.rat;
-    $('rat-current').textContent = RAT_SHORT[rat] ? ('当前 ' + RAT_SHORT[rat]) : '当前未知';
+    $('rat-current').textContent = '（' + (RAT_SHORT[rat] || '未知') + '）';
     syncRatButtons(ratMode);
 
     const q = quality(rsrp);
