@@ -248,7 +248,7 @@
 
     renderNeighbors(d.cells || []);
     lastCells = d.cells || [];
-    if (currentView === 'cell') renderCellLocks(lastCells);
+    if (currentView === 'band') renderCellLocks(lastCells);
 
     if (d.pending) {
       if (!pending.id) {
@@ -290,7 +290,7 @@
 
   function setView(name) {
     currentView = name;
-    const views = { dashboard: 'view-dashboard', band: 'view-band', cell: 'view-cell', wifi: 'view-wifi', sms: 'view-sms', traffic: 'view-traffic', speed: 'view-speed', system: 'view-system', at: 'view-at' };
+    const views = { dashboard: 'view-dashboard', band: 'view-band', wifi: 'view-wifi', sms: 'view-sms', traffic: 'view-traffic', speed: 'view-speed', system: 'view-system', at: 'view-at' };
     Object.keys(views).forEach(function (k) {
       $(views[k]).classList.toggle('d-none', k !== name);
     });
@@ -301,8 +301,7 @@
 
     const titles = {
       dashboard: ['仪表盘', '设备运行状态总览'],
-      band: ['锁频', 'LTE / NR5G 频段锁定'],
-      cell: ['小区锁定', '按 PCI 锁定服务小区'],
+      band: ['锁频与小区', 'LTE / NR5G 频段锁定与 PCI 小区锁定'],
       wifi: ['WiFi', '2.4G / 5G 无线设置'],
       sms: ['短信', '收发、短信中心与 USSD'],
       traffic: ['流量', '本月用量与套餐限额'],
@@ -316,8 +315,7 @@
     if (title) title.textContent = t[0];
     if (pretitle) pretitle.textContent = t[1];
 
-    if (name === 'band') loadBands();
-    if (name === 'cell') renderCellLocks(lastCells);
+    if (name === 'band') { loadBands(); renderCellLocks(lastCells); }
     if (name === 'wifi') loadWifi();
     if (name === 'sms') {
       loadSms(); loadForward(); loadSmsc();
@@ -1523,7 +1521,9 @@
     });
 
     const hash = (location.hash || '').replace(/^#\/?/, '');
-    if (hash === 'band' || hash === 'cell' || hash === 'wifi' || hash === 'sms' ||
+    if (hash === 'cell') {
+      setView('band');
+    } else if (hash === 'band' || hash === 'wifi' || hash === 'sms' ||
         hash === 'traffic' || hash === 'speed' || hash === 'system' || hash === 'at') setView(hash);
 
     try {

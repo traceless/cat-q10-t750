@@ -78,13 +78,7 @@
             <li class="nav-item">
               <a class="nav-link" href="#/band" data-nav="band">
                 <span class="nav-link-icon"><i class="ti ti-antenna"></i></span>
-                <span class="nav-link-title">锁频</span>
-              </a>
-            </li>
-            <li class="nav-item">
-              <a class="nav-link" href="#/cell" data-nav="cell">
-                <span class="nav-link-icon"><i class="ti ti-map-pin"></i></span>
-                <span class="nav-link-title">小区锁定</span>
+                <span class="nav-link-title">锁频与小区</span>
               </a>
             </li>
             <li class="nav-item">
@@ -290,29 +284,6 @@
             </div>
           </div>
 
-          <div class="row row-cards">
-            <div class="col-12">
-              <div class="card">
-                <div class="card-header">
-                  <h3 class="card-title">邻区列表</h3>
-                  <div class="card-actions text-secondary small" id="neighbor-count">-</div>
-                </div>
-                <div class="card-body p-0">
-                  <div class="table-responsive">
-                    <table class="table table-sm table-vcenter card-table">
-                      <thead>
-                        <tr><th>PCI</th><th>ARFCN</th><th>RSRP</th></tr>
-                      </thead>
-                      <tbody id="neighbor-body">
-                        <tr><td colspan="4" class="text-center text-secondary py-4">M1 里程碑开放</td></tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <div class="text-secondary small text-center mt-4">
             数据更新于 <span id="updated-at">-</span> · 每 3 秒自动刷新
           </div>
@@ -363,31 +334,30 @@
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
-
-          <div id="view-cell" class="d-none">
-            <div class="card">
-              <div class="card-header">
-                <h3 class="card-title">小区锁定</h3>
-                <div class="card-actions">
-                  <button class="btn btn-sm btn-outline-danger" id="cell-unlock2">解除小区锁</button>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">小区锁定</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-danger" id="cell-unlock2">解除小区锁</button>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead>
+                          <tr><th>PCI</th><th>ARFCN</th><th>RSRP</th><th class="text-end">操作</th></tr>
+                        </thead>
+                        <tbody id="cell-lock-body">
+                          <tr><td colspan="4" class="text-center text-secondary py-4">加载中…</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div class="card-footer text-secondary small">
+                    锁定单个小区后 modem 会重新注册；90 秒内未点击「保持」将自动解除。
+                  </div>
                 </div>
-              </div>
-              <div class="card-body p-0">
-                <div class="table-responsive">
-                  <table class="table table-sm table-vcenter card-table">
-                    <thead>
-                      <tr><th>PCI</th><th>ARFCN</th><th>RSRP</th><th class="text-end">操作</th></tr>
-                    </thead>
-                    <tbody id="cell-lock-body">
-                      <tr><td colspan="4" class="text-center text-secondary py-4">加载中…</td></tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-              <div class="card-footer text-secondary small">
-                锁定单个小区后 modem 会重新注册；90 秒内未点击「保持」将自动解除。
               </div>
             </div>
           </div>
