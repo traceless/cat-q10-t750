@@ -205,6 +205,11 @@ local function build_status()
 	local wstats = cricli("wwan_stats")
 	local tx, rx = wstats:match("bytes:%s*%(%s*(%d+)%s*/%s*(%d+)%s*%)")
 
+	-- 客户端转发的下行/上行实时计数在 rndis0；ccmni 计数由 modem 周期性汇总
+	local rd_rx = tonum(rf("/sys/class/net/rndis0/statistics/rx_bytes"))
+	local rd_tx = tonum(rf("/sys/class/net/rndis0/statistics/tx_bytes"))
+	local net_ts = math.floor((tonumber(rf("/proc/uptime"):match("^(%S+)")) or 0) * 1000)
+
 	local wconf = cricli("wwan_config")
 	local ipv4 = wconf:match("IPV4 IP address:%s*([%d%.]+)")
 	local ipv6 = wconf:match("IPV6 IP address:%s*([%x:]+)")
@@ -256,7 +261,10 @@ local function build_status()
 			dns1 = dns1,
 			dns2 = dns2,
 			tx = tonum(tx),
-			rx = tonum(rx)
+			rx = tonum(rx),
+			rd_tx = rd_tx,
+			rd_rx = rd_rx,
+			ts = net_ts
 		},
 		neighbor_count = cell and cell.neighbors or nil,
 		cells = (cell and cell.list) or {},

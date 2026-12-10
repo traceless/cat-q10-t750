@@ -183,21 +183,40 @@
     return Math.round(n / 1024) + ' KB';
   }
 
+  // 转发（客户端）流量的实时计数在 rndis0；ccmni/wwan_stats 只在周期汇总时跳变。
+  // 路由器本机自身流量则实时走 ccmni。按窗口在两个计数源之间选择。
+  const RNDIS_MIN = 65536;   // 单窗口增量超过 64KB 才认为 rndis0 在承载转发流量
+  let lastRndisTs = 0;
+
+  function pickDelta(cur, prev, rcur, rprev, now) {
+    const d = Math.max(0, cur - prev);
+    const rd = Math.max(0, rcur - rprev);
+    if (rd >= RNDIS_MIN) {
+      lastRndisTs = now;
+      return rd;
+    }
+    // 转发流量刚结束的几秒内，ccmni 会补报此前累计的字节，忽略这次跳变
+    if (now - lastRndisTs < 6000) return rd;
+    return d;
+  }
+
   function updateRates(net) {
     const tx = Number(net.tx);
     const rx = Number(net.rx);
     if (!isFinite(tx) || !isFinite(rx)) return;
-    const now = Date.now();
+    const rtx = isFinite(Number(net.rd_tx)) ? Number(net.rd_tx) : 0;
+    const rrx = isFinite(Number(net.rd_rx)) ? Number(net.rd_rx) : 0;
+    const ts = isFinite(Number(net.ts)) && Number(net.ts) > 0 ? Number(net.ts) : Date.now();
     if (lastNetSample) {
-      const dt = (now - lastNetSample.ts) / 1000;
+      const dt = (ts - lastNetSample.ts) / 1000;
       if (dt >= 1) {
-        const down = Math.max(0, rx - lastNetSample.rx) / dt;
-        const up = Math.max(0, tx - lastNetSample.tx) / dt;
+        const down = pickDelta(rx, lastNetSample.rx, rtx, lastNetSample.rtx, ts) / dt;
+        const up = pickDelta(tx, lastNetSample.tx, rrx, lastNetSample.rrx, ts) / dt;
         $('rate-down').textContent = fmtBytes(down) + '/s';
         $('rate-up').textContent = fmtBytes(up) + '/s';
       }
     }
-    lastNetSample = { ts: now, tx: tx, rx: rx };
+    lastNetSample = { ts: ts, tx: tx, rx: rx, rtx: rtx, rrx: rrx };
   }
 
   function quality(rsrp) {
@@ -346,6 +365,15 @@
     if (mod && mod.show) mod.show();
   }
 
+  function viewNameFromHash() {
+    const h = (location.hash || '').replace(/^#\/?/, '');
+    if (h === '' || h === 'dashboard') return 'dashboard';
+    if (h === 'cell') return 'band';
+    if (h === 'band' || h === 'wifi' || h === 'sms' ||
+        h === 'traffic' || h === 'speed' || h === 'system' || h === 'at') return h;
+    return null;
+  }
+
   function bindNav() {
     document.querySelectorAll('[data-nav]').forEach(function (a) {
       a.addEventListener('click', function (ev) {
@@ -354,7 +382,6 @@
             name === 'sms' || name === 'traffic' || name === 'speed' || name === 'system' || name === 'at') {
           ev.preventDefault();
           location.hash = '#/' + (name === 'dashboard' ? '' : name);
-          setView(name);
           return;
         }
         ev.preventDefault();
@@ -592,11 +619,12 @@
       if (!document.hidden) loadStatus();
     });
 
-    const hash = (location.hash || '').replace(/^#\/?/, '');
-    if (hash === 'cell') {
-      setView('band');
-    } else if (hash === 'band' || hash === 'wifi' || hash === 'sms' ||
-        hash === 'traffic' || hash === 'speed' || hash === 'system' || hash === 'at') setView(hash);
+    window.addEventListener('hashchange', function () {
+      const name = viewNameFromHash();
+      if (name) setView(name);
+    });
+
+    setView(viewNameFromHash() || 'dashboard');
 
     try {
       await CQAPI.whoami();
