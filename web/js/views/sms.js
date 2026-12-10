@@ -99,7 +99,7 @@
     }
     await loadSms();
     if (failed) toast('有 ' + failed + ' 条删除失败', 'danger');
-    else toast('已删除 ' + count + ' 条短信', 'dark');
+    else toast('已删除 ' + count + ' 条短信', 'success');
   }
 
   let smsTimer = null;
@@ -372,7 +372,7 @@
         if (!ok) return;
         try {
           for (const id of ids) await CQAPI.smsDelete(id);
-          loadSms(); toast('已删除', 'dark');
+          loadSms(); toast('已删除', 'success');
         }
         catch (e) { toast((e && e.message) || '删除失败', 'danger'); }
       }

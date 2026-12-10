@@ -22,10 +22,14 @@
     const box = $('toast-box');
     if (!box || !window.bootstrap) return;
     const el = document.createElement('div');
-    el.className = 'toast align-items-center border-0 bg-' + (type || 'dark');
+    const bg = type || 'dark';
+    const light = bg === 'warning' || bg === 'light';
+    const color = bg === 'info' ? 'cq-toast-brand' : 'bg-' + bg;
+    el.className = 'toast align-items-center border-0 ' + color + (light ? ' text-dark' : ' text-white');
     el.setAttribute('role', 'alert');
     el.innerHTML = '<div class="d-flex"><div class="toast-body"></div>' +
-      '<button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button></div>';
+      '<button type="button" class="btn-close ' + (light ? '' : 'btn-close-white') +
+      ' me-2 m-auto" data-bs-dismiss="toast"></button></div>';
     el.querySelector('.toast-body').textContent = msg;
     box.appendChild(el);
     const t = new bootstrap.Toast(el, { delay: 2500 });
@@ -424,7 +428,7 @@
           return;
         }
         ev.preventDefault();
-        toast('该模块将在后续里程碑开放', 'dark');
+        toast('该模块将在后续里程碑开放', 'info');
       });
     });
   }
@@ -493,7 +497,7 @@
       pending.id = r.pending_id;
       pending.deadline = Date.now() + (r.revert_in || 90) * 1000;
       showPending(label);
-      toast('已下发「' + label + '」，等待网络重新注册', 'dark');
+      toast('已下发「' + label + '」，等待网络重新注册', 'info');
       setTimeout(loadStatus, 5000);
     } catch (e) {
       showError((e && e.message) || '切换失败');
@@ -646,7 +650,7 @@
       if (!ok) return;
       try {
         await CQAPI.reboot();
-        toast('设备正在重启', 'dark');
+        toast('设备正在重启', 'info');
       } catch (e) {
         toast((e && e.message) || '重启命令失败', 'danger');
       }

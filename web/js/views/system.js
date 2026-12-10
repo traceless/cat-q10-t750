@@ -276,7 +276,7 @@
       if (!ok) return;
       try {
         await CQAPI.reboot();
-        toast('设备正在重启', 'dark');
+        toast('设备正在重启', 'info');
         $('sys-log').textContent = '设备正在重启，请稍后刷新页面…';
       } catch (e) {
         toast((e && e.message) || '重启命令失败', 'danger');

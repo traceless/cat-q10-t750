@@ -883,3 +883,9 @@ body.cq-drawer-lock {
     font-size: 0.95rem;
   }
 }
+
+/* 信息类提示条：品牌蓝，避免默认 cyan 与黑色 */
+.cq-toast-brand {
+  background-color: #2563eb;
+  color: #fff;
+}

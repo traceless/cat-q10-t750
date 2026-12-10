@@ -77,7 +77,7 @@
     try {
       const r = await CQAPI.bandLock(lte, nr);
       CQ.setPending(r.pending_id, '频段锁定', 90);
-      toast('频段锁定已下发，等待网络重新注册', 'dark');
+      toast('频段锁定已下发，等待网络重新注册', 'info');
       setTimeout(function () { loadBands(); loadStatus(); }, 5000);
     } catch (e) {
       showError((e && e.message) || '频段锁定失败');
@@ -168,7 +168,7 @@
     try {
       const r = await CQAPI.cellLock(info);
       CQ.setPending(r.pending_id, '小区锁定', 90);
-      toast('小区锁定已下发', 'dark');
+      toast('小区锁定已下发', 'info');
       setTimeout(loadStatus, 5000);
     } catch (e) {
       showError((e && e.message) || '小区锁定失败');

@@ -94,7 +94,7 @@
         duration: Number($('speed-duration').value) || 5,
         streams: Number($('speed-streams').value) || 4
       });
-      toast('测速已开始', 'dark');
+      toast('测速已开始', 'info');
       renderSpeed({ running: true, mode: mode, host: host || 'speed.cloudflare.com', port: port });
       scheduleSpeedPoll();
     } catch (e) {
