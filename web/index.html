@@ -56,16 +56,18 @@
 
   <!-- 主界面 -->
   <div class="page d-none" id="app-view">
-    <aside class="navbar navbar-vertical navbar-expand-lg">
+    <aside class="navbar navbar-vertical navbar-expand-lg" id="cq-sidebar">
       <div class="container-fluid">
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-controls="sidebar-menu" aria-expanded="false" aria-label="切换导航">
-          <span class="navbar-toggler-icon"></span>
-        </button>
-        <h1 class="navbar-brand navbar-brand-autodark">
-          <span class="cq-logo cq-logo-sm">CQ</span>
-          <span class="ms-2">Cat Q10 控制台</span>
-        </h1>
-        <div class="collapse navbar-collapse" id="sidebar-menu">
+        <div class="d-flex align-items-center w-100 cq-nav-head">
+          <h1 class="navbar-brand navbar-brand-autodark mb-0">
+            <span class="cq-logo cq-logo-sm">CQ</span>
+            <span class="ms-2">Cat Q10 控制台</span>
+          </h1>
+          <button class="btn btn-icon btn-ghost-secondary ms-auto d-lg-none" id="cq-nav-close" type="button" aria-label="关闭菜单">
+            <i class="ti ti-x"></i>
+          </button>
+        </div>
+        <div class="navbar-collapse cq-nav-body" id="sidebar-menu">
           <ul class="navbar-nav pt-lg-3">
             <li class="nav-item active">
               <a class="nav-link" href="#/" data-nav="dashboard">
@@ -132,10 +134,17 @@
       </div>
     </aside>
 
+    <div class="cq-drawer-backdrop" id="cq-drawer-backdrop"></div>
+
     <div class="page-wrapper">
       <div class="page-header d-print-none">
         <div class="container-xl">
           <div class="row g-2 align-items-center">
+            <div class="col-auto d-lg-none">
+              <button class="btn btn-icon btn-outline-secondary" id="cq-nav-open" type="button" aria-label="打开菜单">
+                <i class="ti ti-menu-2"></i>
+              </button>
+            </div>
             <div class="col">
               <div class="page-pretitle">设备运行状态总览</div>
               <h2 class="page-title">仪表盘</h2>

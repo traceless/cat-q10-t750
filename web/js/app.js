@@ -65,6 +65,41 @@
     });
   }
 
+  /* ---------- 移动端抽屉 ---------- */
+
+  function bindDrawer() {
+    const sidebar = $('cq-sidebar');
+    const backdrop = $('cq-drawer-backdrop');
+    if (!sidebar || !backdrop) return;
+
+    function open() {
+      sidebar.classList.add('cq-open');
+      backdrop.classList.add('show');
+      document.body.classList.add('cq-drawer-lock');
+    }
+
+    function close() {
+      sidebar.classList.remove('cq-open');
+      backdrop.classList.remove('show');
+      document.body.classList.remove('cq-drawer-lock');
+    }
+
+    const btnOpen = $('cq-nav-open');
+    const btnClose = $('cq-nav-close');
+    if (btnOpen) btnOpen.addEventListener('click', open);
+    if (btnClose) btnClose.addEventListener('click', close);
+    backdrop.addEventListener('click', close);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') close();
+    });
+    document.querySelectorAll('#cq-sidebar .nav-link').forEach(function (a) {
+      a.addEventListener('click', close);
+    });
+    window.addEventListener('resize', function () {
+      if (window.innerWidth >= 992) close();
+    });
+  }
+
   function showLogin() {
     stopPolling();
     $('app-view').classList.add('d-none');
@@ -1373,6 +1408,7 @@
 
   async function init() {
     initTheme();
+    bindDrawer();
     bindNav();
     bindAT();
     $('login-form').addEventListener('submit', doLogin);
