@@ -368,8 +368,9 @@ catq10-console/
 │   ├── index.html
 │   ├── css/theme.css
 │   ├── js/api.js                     # fetch 封装 + 401 处理 + CSRF
-│   ├── js/app.js                     # 路由 + 页面渲染
-│   ├── js/pages/*.js                 # 各页面模块
+│   ├── js/core.js                    # 会话、导航、轮询、主题、通用 UI
+│   ├── js/views/*.js                 # 各页面模块（注册到 CQ.views）
+│   ├── views/*.html                  # 各页面 HTML 片段，运行时加载并注入
 │   └── vendor/tabler/                # Tabler CSS/JS/Icons（自托管，固定版本）
 ├── device/
 │   ├── api.lua                       # 后端单入口
