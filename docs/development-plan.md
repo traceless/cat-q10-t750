@@ -401,7 +401,9 @@ catq10-console/
 
 > 说明：LuCI 登录页与 API 共用同一个 `sysauth`，登录一次两边通用。
 
-### 5.4 部署方式
+### 5.4 部署与安装到其他设备
+
+本机部署：
 
 ```bash
 # 部署（本机执行，首次需 asyncssh，项目内已带 .venv）
@@ -415,6 +417,62 @@ catq10-console/
 ```
 
 不重启 uhttpd、不改 `/etc/config/uhttpd`、不触碰任何 mtd 分区。
+
+#### 安装到其他设备
+
+仅适用于同平台的 Cat Q10（MT6890 / OpenWrt 19.07，具备 `/www_phoneapp`、`cricli`、`atcli`、LuCI 与 `smsDB.db`）。其他型号需先适配路径与后端接口。
+
+1. 目标设备开启 SSH，确认本机可登录：
+
+```bash
+ssh root@<设备IP>
+```
+
+2. 本机准备依赖（仓库已带 `.venv` 时跳过）：
+
+```bash
+cd catq10-console
+python3 -m venv .venv
+.venv/bin/pip install asyncssh
+```
+
+3. 一键部署，按设备实际情况替换参数：
+
+```bash
+.venv/bin/python tools/deploy.py \
+  --host <设备IP> \
+  --user root \
+  --password <SSH密码> \
+  --web-password <WebUI密码>
+```
+
+`--web-password` 仅用于部署后的登录验证，默认 `admin`。
+
+4. 访问方式：
+
+- 控制台：`http://<设备IP>/console/`
+- LuCI 左侧菜单「Cat Q10 控制台」
+- 根路径 `/` 是厂商 Flutter 页面，不是本控制台
+
+5. 部署内容：`/www_phoneapp/console`、`/www/cgi-bin/api.lua`、LuCI 菜单与入口页、`/usr/lib/catq10/*`、`/etc/init.d/catq10{forward,traffic,ims,sms}`，并启用相关服务。
+
+6. 回滚：
+
+```bash
+.venv/bin/python tools/deploy.py --host <设备IP> --rollback
+```
+
+回滚会删除前端、菜单和自启服务，但**不会恢复被覆盖的 `api.lua`**。部署前建议备份：
+
+```bash
+ssh root@<设备IP> 'cp /www/cgi-bin/api.lua /data/catq10/api.lua.bak'
+```
+
+注意事项：
+
+- `catq10ims` 开机 12 秒会执行 `cricli ims_set_config 1 1`，不同运营商/SIM 建议部署后先确认 IMS 行为
+- `catq10sms` 依赖 `/data/misc/smsDB.db` 与 `sms_handler`，缺少时短信同步无效
+- 部署为覆盖写，设备恢复出厂或固件升级后需要重新执行
 
 ---
 
