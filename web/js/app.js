@@ -823,16 +823,7 @@
         channels: Array.isArray(cfg.channels) ? cfg.channels : []
       };
       renderForward();
-      const st = r.state || {};
-      const bits = [];
-      if (st.last_id) bits.push('游标 #' + st.last_id);
-      if (st.last_ts) {
-        bits.push('最近转发 ' + new Date(Number(st.last_ts) * 1000)
-          .toLocaleString('zh-CN', { hour12: false }));
-      }
-      const log = r.log || [];
-      if (log.length) bits.push('最近日志：' + log[log.length - 1]);
-      fwdStatus(bits.join(' · ') || '尚未产生转发记录');
+      fwdStatus('');
     } catch (e) {
       fwdStatus((e && e.message) || '读取转发配置失败', 'text-danger');
     }
