@@ -168,8 +168,9 @@
   }
 
   function fmtBytes(n) {
-    n = Number(n) || 0;
-    if (n < 1024) return n + ' B';
+    n = Number(n);
+    if (!isFinite(n) || n < 0) n = 0;
+    if (n < 1024) return Math.round(n) + ' B';
     const units = ['KB', 'MB', 'GB', 'TB'];
     let i = -1;
     do { n = n / 1024; i++; } while (n >= 1024 && i < units.length - 1);
