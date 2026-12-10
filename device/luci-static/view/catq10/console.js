@@ -3,7 +3,7 @@
 
 return view.extend({
 	load: function () {
-		window.location.replace('/console/');
+		window.location.replace('/app/');
 		return Promise.resolve();
 	},
 

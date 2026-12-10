@@ -25,7 +25,9 @@ IMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10ims")
 SMS_SYNC = os.path.join(ROOT, "device", "usr", "lib", "catq10", "sms_sync.sh")
 SMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10sms")
 
-DST_WEB = "/www_phoneapp/console"
+DST_WEB = "/www_app"
+DST_APP_LINK = "/www_phoneapp/app"
+DST_LEGACY_WEB = "/www_phoneapp/console"
 DST_API = "/www/cgi-bin/api.lua"
 DST_MENU = "/usr/share/luci/menu.d/60_catq10.json"
 DST_VIEW = "/www/luci-static/resources/view/catq10/console.js"
@@ -121,6 +123,9 @@ async def deploy(conn, args):
         await put_file(sftp, SMS_SYNC, DST_SMS_SYNC, 0o755)
         await put_file(sftp, SMS_INIT, DST_SMS_INIT, 0o755)
     print("  后端与 LuCI 入口已上传")
+    await run(conn, "ln -sfn %s %s" % (DST_WEB, DST_APP_LINK), quiet=True)
+    await run(conn, "rm -rf " + DST_LEGACY_WEB, quiet=True)
+    print("  入口 /app/ -> %s（已清理旧目录 %s）" % (DST_WEB, DST_LEGACY_WEB))
 
     print("== 启动流量采样服务 ==")
     await run(conn, "/etc/init.d/catq10traffic enable; "
@@ -146,8 +151,8 @@ async def deploy(conn, args):
     print("== 验证 ==")
     ok = True
 
-    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/console/", quiet=True)
-    ok &= check(code.strip() == "200", "前端 /console/", "HTTP " + code.strip())
+    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/app/", quiet=True)
+    ok &= check(code.strip() == "200", "前端 /app/", "HTTP " + code.strip())
 
     code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1/cgi-bin/api.lua?m=whoami'", quiet=True)
     ok &= check(code.strip() == "401", "API 未登录拦截", "HTTP " + code.strip())
@@ -176,8 +181,9 @@ async def deploy(conn, args):
 
 async def rollback(conn):
     print("== 回滚 ==")
-    for p in (DST_WEB, "/www/luci-static/resources/view/catq10"):
+    for p in (DST_WEB, DST_LEGACY_WEB, "/www/luci-static/resources/view/catq10"):
         await run(conn, "rm -rf " + p, quiet=True)
+    await run(conn, "rm -f " + DST_APP_LINK, quiet=True)
     await run(conn, "/etc/init.d/catq10forward stop >/dev/null 2>&1; "
                     "/etc/init.d/catq10forward disable >/dev/null 2>&1", quiet=True)
     await run(conn, "/etc/init.d/catq10traffic stop >/dev/null 2>&1; "
@@ -192,8 +198,8 @@ async def rollback(conn):
         await run(conn, "rm -f " + p, quiet=True)
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache", quiet=True)
 
-    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/console/", quiet=True)
-    print("  /console/ 现在返回 HTTP " + code.strip())
+    code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/app/", quiet=True)
+    print("  /app/ 现在返回 HTTP " + code.strip())
     code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/cgi-bin/luci", quiet=True)
     print("  LuCI 返回 HTTP " + code.strip())
     print("  回滚完成")

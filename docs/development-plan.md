@@ -14,10 +14,10 @@ M0（骨架 + 登录 + 仪表盘数据打通）已完成并部署到设备：
 
 | 项 | 结果 |
 |---|---|
-| 访问地址 | `http://192.168.1.1/console/` |
-| LuCI 入口 | 系统菜单新增「Cat Q10 控制台」，点击跳转 `/console/` |
+| 访问地址 | `http://192.168.1.1/app/` |
+| LuCI 入口 | 系统菜单新增「Cat Q10 控制台」，点击跳转 `/app/` |
 | 登录 | 使用 `admin / admin`，与 LuCI 共用 ubus session |
-| 前端 | Tabler `1.0.0-beta24` + Tabler Icons `3.19.0`，全部自托管于 `/www_phoneapp/console/vendor/` |
+| 前端 | Tabler `1.0.0-beta24` + Tabler Icons `3.19.0`，全部自托管于 `/www_app/vendor/` |
 | 后端 | `/www/cgi-bin/api.lua`，实测 `whoami / login / logout / status` 正常 |
 | 验证 | 未登录 401、登录成功、状态数据正确、LuCI 入口 200、回滚后 404 |
 | 回滚 | `./rollback.sh` 已实测成功，不影响 Flutter 首页与 LuCI |
@@ -192,7 +192,7 @@ M0（骨架 + 登录 + 仪表盘数据打通）已完成并部署到设备：
 
 | 项目 | 原因 |
 |---|---|
-| 替换 Flutter 首页 `/` | 厂商 UI 40MB，替换收益低、风险高；新控制台挂在 `/console/` 并存 |
+| 替换 Flutter 首页 `/` | 厂商 UI 40MB，替换收益低、风险高；新控制台挂在 `/app/` 并存 |
 | 链路聚合 | 本机只有单 5G WAN（`ccmni2`），`eth1` 无物理链路；无双 WAN 硬件条件 |
 | 改造 FOTA | 保留原厂 `fotaclient`，仅做信息展示与入口链接 |
 | 双卡切换 | 本机单卡（`card_status` 仅 Card0） |
@@ -325,7 +325,7 @@ Tabler 侧覆写 `--tblr-body-bg`、`--tblr-card-bg`、`--tblr-primary` 等变�
 ```mermaid
 flowchart LR
   subgraph Browser["浏览器（LAN）"]
-    UI["Tabler 静态 SPA<br/>/console/"]
+    UI["Tabler 静态 SPA<br/>/app/"]
   end
   subgraph Device["Cat Q10（OpenWrt 19.07）"]
     UH["uhttpd :80<br/>docroot /www_phoneapp"]
@@ -355,7 +355,7 @@ flowchart LR
 | 后端 | 单文件 Lua CGI（`api.lua`） | 实测可运行；直接复用 `luci.util.ubus`、`luci.jsonc` |
 | 鉴权 | 复用 ubus session + `sysauth` Cookie | 与 LuCI 共用登录态，无需第二套密码 |
 | CSRF | 会话内 `token` + 自定义头 `X-CSRF-Token` | 与 LuCI 的 `token` 机制一致 |
-| 静态托管 | `/www_phoneapp/console/`（写入 overlay） | 零 uhttpd 改配置、零端口变更 |
+| 静态托管 | `/www_app/`（写入 overlay） | 零 uhttpd 改配置、零端口变更 |
 | 持久化 | `/data/catq10/` | overlay 仅 61MB；`/data` 剩 190MB |
 | 数据源优先级 | `cricli` > `atcli` > `ubus/uci` > sysfs | `cricli` 结构化、稳定，AT 仅补邻区/短信 |
 
@@ -375,7 +375,7 @@ catq10-console/
 ├── device/
 │   ├── api.lua                       # 后端单入口
 │   ├── menu.d/60_catq10.json         # LuCI 菜单项
-│   └── luci-static/view/catq10/console.js   # 菜单点击后跳转 /console/
+│   └── luci-static/view/catq10/console.js   # 菜单点击后跳转 /app/
 ├── deploy.sh                         # 部署/更新（scp + 清缓存）
 ├── rollback.sh                       # 一键回滚
 └── tests/smoke.sh                    # API 冒烟测试
@@ -384,7 +384,7 @@ catq10-console/
 设备端最终落点：
 
 ```
-/www_phoneapp/console/            # 前端静态（约 1.9MB）
+/www_app/            # 前端静态（约 1.9MB）
 /www/cgi-bin/api.lua              # 后端（单文件）
 /usr/share/luci/menu.d/60_catq10.json              # LuCI 菜单项
 /www/luci-static/resources/view/catq10/console.js  # 菜单跳转视图
@@ -393,7 +393,7 @@ catq10-console/
 
 ### 5.3 鉴权流程
 
-1. 浏览器访问 `/console/`，前端调 `GET /cgi-bin/api.lua?m=whoami`
+1. 浏览器访问 `/app/`，前端调 `GET /cgi-bin/api.lua?m=whoami`
 2. 后端用 `luci.util.ubus("session","get",{ubus_rpc_session=sid})` 校验
 3. 未登录：返回 `401 {"need_login":true}`，前端显示控制台内置登录页
 4. 登录：`POST ?m=login`（内部调用 ubus `session login`），服务端下发 `sysauth` Cookie 与 CSRF token；该会话与 LuCI 完全通用，登录一边另一边即生效
@@ -408,13 +408,13 @@ catq10-console/
 
 ```bash
 # 部署（本机执行，首次需 asyncssh，项目内已带 .venv）
-./deploy.sh            # 上传 web/ → /www_phoneapp/console/
+./deploy.sh            # 上传 web/ → /www_app/（通过 /www_phoneapp/app 软链暴露为 /app/）
                        # 上传 api.lua → /www/cgi-bin/api.lua（chmod 755）
                        # 上传菜单 JSON 与跳转视图 → LuCI
                        # 清理 /tmp/luci-indexcache* 与 /tmp/luci-modulecache
                        # 自动执行 5 项验证
 # 回滚
-./rollback.sh          # 只删除新增文件，保留 Flutter 首页、LuCI、dashboard.html
+./rollback.sh          # 只删除新增文件，保留 Flutter 首页、LuCI 与第三方 webui 插件
 ```
 
 不重启 uhttpd、不改 `/etc/config/uhttpd`、不触碰任何 mtd 分区。
@@ -451,11 +451,11 @@ python3 -m venv .venv
 
 4. 访问方式：
 
-- 控制台：`http://<设备IP>/console/`
+- 控制台：`http://<设备IP>/app/`
 - LuCI 左侧菜单「Cat Q10 控制台」
 - 根路径 `/` 是厂商 Flutter 页面，不是本控制台
 
-5. 部署内容：`/www_phoneapp/console`、`/www/cgi-bin/api.lua`、LuCI 菜单与入口页、`/usr/lib/catq10/*`、`/etc/init.d/catq10{forward,traffic,ims,sms}`，并启用相关服务。
+5. 部署内容：`/www_app`、`/www/cgi-bin/api.lua`、LuCI 菜单与入口页、`/usr/lib/catq10/*`、`/etc/init.d/catq10{forward,traffic,ims,sms}`，并启用相关服务。
 
 6. 回滚：
 
@@ -571,14 +571,14 @@ ssh root@<设备IP> 'cp /www/cgi-bin/api.lua /data/catq10/api.lua.bak'
 
 | 菜单 | 路由 | 内容 |
 |---|---|---|
-| 仪表盘 | `/console/#/` | 设备主卡、四指标卡、频段卡、快速操作、邻区表、链路状态 |
-| 锁频 | `/console/#/band` | 当前频段、LTE/NR 频段多选、应用/恢复 |
-| 小区锁定 | `/console/#/cell` | 服务小区、邻区列表、按 PCI/ARFCN 锁定、解除 |
-| WiFi | `/console/#/wifi` | 2.4G/5G 配置、客户端表、MAC 过滤 |
-| 短信 | `/console/#/sms` | 会话列表、详情、发送框 |
-| 测速 | `/console/#/speed` | iperf3 服务器输入、实时进度、历史结果 |
-| 系统信息 | `/console/#/system` | 固件/硬件/存储/SIM/温度/电量、日志、重启 |
-| AT 终端 | `/console/#/at` | 命令输入、响应输出、常用命令快捷按钮 |
+| 仪表盘 | `/app/#/` | 设备主卡、四指标卡、频段卡、快速操作、邻区表、链路状态 |
+| 锁频 | `/app/#/band` | 当前频段、LTE/NR 频段多选、应用/恢复 |
+| 小区锁定 | `/app/#/cell` | 服务小区、邻区列表、按 PCI/ARFCN 锁定、解除 |
+| WiFi | `/app/#/wifi` | 2.4G/5G 配置、客户端表、MAC 过滤 |
+| 短信 | `/app/#/sms` | 会话列表、详情、发送框 |
+| 测速 | `/app/#/speed` | iperf3 服务器输入、实时进度、历史结果 |
+| 系统信息 | `/app/#/system` | 固件/硬件/存储/SIM/温度/电量、日志、重启 |
+| AT 终端 | `/app/#/at` | 命令输入、响应输出、常用命令快捷按钮 |
 
 顶部固定：设备名、在线徽标、`已注册 5G` 徽标、`返回 LuCI` 按钮。
 
@@ -611,7 +611,7 @@ ssh root@<设备IP> 'cp /www/cgi-bin/api.lua /data/catq10/api.lua.bak'
 
 | 里程碑 | 交付物 | 验收标准 |
 |---|---|---|
-| **M0 骨架** | 项目结构、Tabler 自托管、`api.lua`（whoami/status/login）、`deploy.sh`/`rollback.sh`、LuCI 菜单入口 | 未登录跳 LuCI；登录后 `/console/` 显示实时 RSRP/运营商/制式；`rollback.sh` 后设备恢复原状 |
+| **M0 骨架** | 项目结构、Tabler 自托管、`api.lua`（whoami/status/login）、`deploy.sh`/`rollback.sh`、LuCI 菜单入口 | 未登录跳 LuCI；登录后 `/app/` 显示实时 RSRP/运营商/制式；`rollback.sh` 后设备恢复原状 |
 | **M1 仪表盘** | 主卡、四指标卡、频段卡、邻区表、快速操作（RAT）、AT 终端 | 切换仅 4G/仅 5G 后 `cricli rat` 与界面一致；未确认 90s 自动还原；AT 终端可执行 `AT+ERAT?` |
 | **M2 锁频/小区锁** | 频段多选、小区锁定/解除、状态持久化 | 锁定后 modem 重注册仍生效；解除后恢复；重启后状态可查 |
 | **M3 WiFi** | 2.4G/5G 配置、客户端列表、MAC 过滤 | 改 SSID 后客户端可搜到；客户端列表与实际在线设备一致；重启后配置保留 |
@@ -629,7 +629,7 @@ ssh root@<设备IP> 'cp /www/cgi-bin/api.lua /data/catq10/api.lua.bak'
 | 接口契约 | `tests/smoke.sh` 覆盖全部 `m` 的 200/401/400 分支；写接口缺 CSRF 必须 403 |
 | 功能回归 | 每次部署后验证：LuCI `/cgi-bin/luci` 200、Flutter 首页 `/` 200、SSH 可用、WiFi 不掉线 |
 | 异常注入 | 拔卡、飞行模式、断网、`cricli` 超时、iperf 服务器不可达；界面必须有错误提示而非白屏 |
-| 浏览器验证 | 使用浏览器自动化在 `http://192.168.1.1/console/` 验证登录、各页渲染、按钮交互 |
+| 浏览器验证 | 使用浏览器自动化在 `http://192.168.1.1/app/` 验证登录、各页渲染、按钮交互 |
 | 回滚演练 | `rollback.sh` 后确认新增文件全部清除、原有页面无变化、无残留进程 |
 | 安全 | 未登录/错误 token/跨站 Origin/超长参数/命令注入字符（`;|&$()`）全部拒绝 |
 

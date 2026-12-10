@@ -169,6 +169,28 @@ local function parse_ecell()
 	}
 end
 
+-- 解析 cricli ca 的主/辅载波表；无有效行时返回空表
+local function parse_ca()
+	local raw = cricli("ca")
+	local list = {}
+	for line in raw:gmatch("[^\r\n]+") do
+		local role = line:match("^%s*(PCELL)%s+") or line:match("^%s*(SCELL)%s+")
+		local pci, arfcn, rest = line:match("^%s*%a+%s+(%d+)%s+(%d+)%s+(.+)$")
+		if role and pci and arfcn then
+			local rat = rest:find("NR5G", 1, true) and "NR5G" or "LTE"
+			local band = tonumber(rest:match("Band%s+(%d+)"))
+			local bw = tonumber(rest:match("([%d%.]+)%s*MHz"))
+			if tonumber(arfcn) > 0 or tonumber(pci) > 0 then
+				list[#list + 1] = {
+					role = role, rat = rat, band = band,
+					pci = tonumber(pci), arfcn = tonumber(arfcn), bw = bw
+				}
+			end
+		end
+	end
+	return list
+end
+
 local function read_temp()
 	local raw = sh('for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)"; done')
 	local t = {}
@@ -181,6 +203,7 @@ end
 
 local function build_status()
 	local cell = parse_ecell()
+	local ca_list = parse_ca()
 	local cl = cricli("cell_location")
 
 	local nr = cl:match("NR5G Info[^\r\n]*\r?\n(.-)$") or ""
@@ -268,6 +291,7 @@ local function build_status()
 		},
 		neighbor_count = cell and cell.neighbors or nil,
 		cells = (cell and cell.list) or {},
+		ca = { count = #ca_list, list = ca_list },
 		uptime = up,
 		load = load,
 		mem = { total = mem_total, available = mem_avail },

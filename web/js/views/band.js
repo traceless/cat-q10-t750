@@ -107,6 +107,32 @@
     return 0;
   }
 
+  function renderCa(ca) {
+    const body = $('ca-body');
+    if (!body) return;
+    const list = (ca && ca.list) || [];
+    const badge = $('ca-badge');
+    if (!list.length) {
+      if (badge) badge.textContent = '单载波';
+      body.innerHTML = '<tr><td colspan="5" class="text-center text-secondary py-4">暂无载波数据</td></tr>';
+      return;
+    }
+    if (badge) badge.textContent = list.length > 1 ? (list.length + 'CC 聚合') : '单载波';
+    body.innerHTML = list.map(function (c) {
+      const role = c.role === 'PCELL'
+        ? '<span class="badge bg-green-lt">主载波</span>'
+        : '<span class="badge bg-blue-lt">辅载波</span>';
+      const b = (c.band === null || c.band === undefined) ? '-' : c.band;
+      return '<tr>' +
+        '<td>' + role + '</td>' +
+        '<td>' + (c.rat === 'LTE' ? 'B' : 'n') + b + '</td>' +
+        '<td>' + (c.pci || '-') + '</td>' +
+        '<td>' + (c.arfcn || '-') + '</td>' +
+        '<td>' + (c.bw ? c.bw + ' MHz' : '-') + '</td>' +
+        '</tr>';
+    }).join('');
+  }
+
   function renderCellLocks(cells) {
     const body = $('cell-lock-body');
     if (!body) return;
@@ -178,10 +204,15 @@
     });
   }
 
+  function renderCells(cells) {
+    renderCa(CQ.state.lastStatus.ca);
+    renderCellLocks(cells);
+  }
+
   CQ.register('band', {
     init: bind,
-    show: function () { loadBands(); renderCellLocks(CQ.state.lastCells); },
-    renderCells: renderCellLocks
+    show: function () { loadBands(); renderCells(CQ.state.lastCells); },
+    renderCells: renderCells
   });
 
 })();

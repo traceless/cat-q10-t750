@@ -249,6 +249,19 @@
     });
   }
 
+  function caSummary(ca) {
+    const list = (ca && ca.list) || [];
+    if (!list.length) return '单载波';
+    const names = list.map(function (c) {
+      const b = (c.band === null || c.band === undefined) ? '?' : c.band;
+      return (c.rat === 'LTE' ? 'B' : 'n') + b;
+    });
+    const bw = list.reduce(function (s, c) { return s + (Number(c.bw) || 0); }, 0);
+    if (list.length === 1) return '单载波 · ' + names[0] + (bw ? ' ' + bw + ' MHz' : '');
+    return '载波聚合 · ' + names.join(' + ') + ' · ' + list.length + 'CC' +
+      (bw ? ' · ' + bw + ' MHz' : '');
+  }
+
   function render(d) {
     lastStatus = d;
     const dev = d.device || {};
@@ -281,6 +294,23 @@
 
     const ratMode = d.lock && d.lock.rat;
     $('rat-current').textContent = '（' + (RAT_SHORT[rat] || '未知') + '）';
+    const caEl = $('ca-status');
+    if (caEl) caEl.textContent = caSummary(d.ca);
+    const caList = (d.ca && d.ca.list) || [];
+    const heroCa = $('hero-ca');
+    if (heroCa) {
+      if (caList.length > 1) {
+        const names = caList.map(function (c) {
+          const b = (c.band === null || c.band === undefined) ? '?' : c.band;
+          return (c.rat === 'LTE' ? 'B' : 'n') + b;
+        });
+        heroCa.textContent = 'CA ' + names.join('+') + ' · ' + caList.length + 'CC';
+        heroCa.classList.remove('d-none');
+      } else {
+        heroCa.textContent = '';
+        heroCa.classList.add('d-none');
+      }
+    }
     syncRatButtons(ratMode);
 
     const q = quality(rsrp);
