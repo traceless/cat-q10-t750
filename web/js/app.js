@@ -18,6 +18,7 @@
 
   const RAT_TEXT = { NR5G: '5G NR', LTE: '4G LTE', UMTS: '3G UMTS', GSM: '2G GSM' };
   const RAT_MODE = { lte: '仅 4G', nr: '仅 5G', both: '4G + 5G' };
+  const RAT_SHORT = { NR5G: '5G', LTE: '4G', UMTS: '3G', GSM: '2G' };
 
   function toast(msg, type) {
     const box = $('toast-box');
@@ -213,6 +214,17 @@
 
   /* ---------- 渲染 ---------- */
 
+  function syncRatButtons(mode) {
+    const map = { lte: 'rat-lte', nr: 'rat-nr', both: 'rat-both' };
+    ['rat-lte', 'rat-nr', 'rat-both'].forEach(function (id) {
+      const b = $(id);
+      if (!b) return;
+      const on = id === map[mode];
+      b.classList.toggle('btn-primary', on);
+      b.classList.toggle('btn-outline-secondary', !on);
+    });
+  }
+
   function render(d) {
     lastStatus = d;
     const dev = d.device || {};
@@ -235,13 +247,17 @@
     $('badge-rat').textContent = cell.band ? ('n' + cell.band) : ratText;
     $('dev-online').className = 'badge ' + (registered ? 'bg-green-lt' : 'bg-red-lt');
     $('dev-online').textContent = registered ? '在线' : '离线';
+    $('hero-operator').textContent = sim.operator || 'Cat Q10';
 
     $('hero-meta').textContent = [
-      sim.operator ? (sim.operator + (sim.mccmnc ? ' (' + sim.mccmnc + ')' : '')) : '未知运营商',
       ratText,
       cell.band ? ('n' + cell.band) : '',
       cell.bw || ''
     ].filter(Boolean).join(' · ');
+
+    const ratMode = d.lock && d.lock.rat;
+    $('rat-current').textContent = RAT_SHORT[rat] ? ('当前 ' + RAT_SHORT[rat]) : '当前未知';
+    syncRatButtons(ratMode);
 
     const q = quality(rsrp);
     const ring = $('rsrp-ring');
