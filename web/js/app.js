@@ -784,7 +784,7 @@
     const list = $('fwd-list');
     const chans = forwardCfg.channels || [];
     if (!chans.length) {
-      list.innerHTML = '<div class="col-12 text-center text-secondary small py-3">还没有转发渠道，点击「新增渠道」添加</div>';
+      list.innerHTML = '<div class="col-12 text-center text-secondary small py-3">还没有转发渠道，点击「新增」添加</div>';
       return;
     }
     list.innerHTML = chans.map(function (ch) {
