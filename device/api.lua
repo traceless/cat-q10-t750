@@ -37,6 +37,24 @@ local function cricli(cmd)
 	return sh(CRICLI .. " " .. cmd)
 end
 
+-- 简单的 /tmp 文件缓存（CGI 每次请求都是新进程）
+local function cache_read(key)
+	local f = io.open("/tmp/cq10_cache_" .. key, "r")
+	if not f then return nil, nil end
+	local s = f:read("*a") or ""
+	f:close()
+	local ts, body = s:match("^(%d+)\n(.*)$")
+	if not ts then return nil, nil end
+	return tonumber(ts), body
+end
+
+local function cache_write(key, body)
+	local f = io.open("/tmp/cq10_cache_" .. key, "w")
+	if not f then return end
+	f:write(tostring(os.time()), "\n", body)
+	f:close()
+end
+
 local function tonum(v)
 	return tonumber(v)
 end
@@ -61,16 +79,20 @@ local REASON = {
 	[409] = "Conflict", [500] = "Internal Server Error"
 }
 
-local function out(tbl, code)
-	if code then
-		io.write(string.format("Status: %d %s\r\n", code, REASON[code] or "Error"))
-	end
+local function out_raw(s)
 	io.write("Content-Type: application/json; charset=utf-8\r\n")
 	io.write("Cache-Control: no-store\r\n")
 	io.write("X-Content-Type-Options: nosniff\r\n")
 	io.write("X-Frame-Options: SAMEORIGIN\r\n")
 	io.write("\r\n")
-	io.write(jsonc.stringify(tbl))
+	io.write(s)
+end
+
+local function out(tbl, code)
+	if code then
+		io.write(string.format("Status: %d %s\r\n", code, REASON[code] or "Error"))
+	end
+	out_raw(jsonc.stringify(tbl))
 end
 
 local function fail(msg, code)
@@ -119,8 +141,8 @@ local m = env("QUERY_STRING"):match("m=([%w_]+)") or ""
 
 -- ---------------------------------------------------------------- 数据采集
 
-local function parse_ecell()
-	local raw = sh(ATCLI .. " 'AT+ECELL'")
+local function parse_ecell(raw)
+	raw = raw or sh(ATCLI .. " 'AT+ECELL'")
 	local line = raw:match("%+ECELL:%s*([^\r\n]+)")
 	if not line then return nil end
 
@@ -170,8 +192,8 @@ local function parse_ecell()
 end
 
 -- 解析 cricli get_ca_meas 的 NR 载波测量表（PCC + SCC1..SCCn 的 RSRP/rank）
-local function parse_ca_meas()
-	local raw = cricli("get_ca_meas")
+local function parse_ca_meas(raw)
+	raw = raw or cricli("get_ca_meas")
 	local list = {}
 	for role, pl, rank, brsrp in raw:gmatch(
 		"([%a]+%d*)%s*%-%s*path_loss:%s*(%-?%d+)%s*dbm%s*,%s*(%d+)%s*rank%s*,%s*brsrp:%s*(%-?%d+)%s*%a*%s*,") do
@@ -187,8 +209,8 @@ local function parse_ca_meas()
 end
 
 -- 解析 cricli get_cell_info 的主/辅载波频段、PCI、ARFCN、带宽码
-local function parse_cell_info()
-	local raw = cricli("get_cell_info")
+local function parse_cell_info(raw)
+	raw = raw or cricli("get_cell_info")
 	local info = { pcc = {}, sccs = {} }
 	info.pcc.band = tonum(raw:match("pcc_band:%s*(%d+)"))
 	info.pcc.pci = tonum(raw:match("pcc_pci:%s*(%d+)"))
@@ -216,8 +238,8 @@ local function parse_cell_info()
 	return info
 end
 
-local function read_temp()
-	local raw = sh('for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)"; done')
+local function read_temp(raw)
+	raw = raw or sh('for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)"; done')
 	local t = {}
 	for name, val in raw:gmatch("([^=\r\n]+)=([^\r\n]*)") do
 		local n = tonumber(val)
@@ -227,27 +249,54 @@ local function read_temp()
 end
 
 local function build_status()
-	local cell = parse_ecell()
-	local cl = cricli("cell_location")
+	-- 所有外部命令合成一次 shell 调用，避免每次 popen 的进程启动开销
+	local batch = sh("(\n" .. table.concat({
+		"echo @@EC@@; " .. ATCLI .. " 'AT+ECELL'",
+		"echo @@OP@@; " .. CRICLI .. " operator",
+		"echo @@RAT@@; " .. CRICLI .. " rat",
+		"echo @@BAND@@; " .. CRICLI .. " band",
+		"echo @@CI@@; " .. CRICLI .. " get_cell_info",
+		"echo @@CM@@; " .. CRICLI .. " get_ca_meas",
+		"echo @@WS@@; " .. CRICLI .. " wwan_stats",
+		"echo @@WC@@; " .. CRICLI .. " wwan_config",
+		"echo @@ATT@@; " .. CRICLI .. " attach_state",
+		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
+			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
+		"echo @@UNAME@@; uname -r"
+	}, "\n") .. "\n)")
 
-	local nr = cl:match("NR5G Info[^\r\n]*\r?\n(.-)$") or ""
-	local pci = (cell and cell.pci) or tonum(nr:match("pci:%s*(%d+)"))
-	local arfcn = (cell and cell.arfcn) or tonum(nr:match("afrcn:%s*(%d+)") or nr:match("arfcn:%s*(%d+)"))
-	local tac = nr:match("tac:%s*(0x%x+)") or nr:match("tac:%s*(%d+)")
-	if not tac and cell and cell.tac_hex then tac = "0x" .. cell.tac_hex end
+	local sec, cur = {}, nil
+	for line in batch:gmatch("[^\r\n]+") do
+		local k = line:match("^@@([%u_]+)@@$")
+		if k then
+			cur = k
+			sec[k] = {}
+		elseif cur then
+			table.insert(sec[cur], line)
+		end
+	end
+	local function part(k)
+		return table.concat(sec[k] or {}, "\n")
+	end
 
-	local op_raw = cricli("operator")
+	local cell = parse_ecell(part("EC"))
+	local pci = cell and cell.pci or nil
+	local arfcn = cell and cell.arfcn or nil
+	local tac_hex = ((cell and cell.tac_hex) or ""):gsub("[^%x]", "")
+	local tac = tac_hex ~= "" and ("0x" .. tac_hex) or nil
+
+	local op_raw = part("OP")
 	local op_name, op_mcc = op_raw:match("([^\r\n]-)%s*%((%d+)%)")
-	local rat = trim(cricli("rat"):match("RAT:%s*(%w+)") or "")
-	local band_raw = cricli("band")
+	local rat = trim(part("RAT"):match("RAT:%s*(%w+)") or "")
+	local band_raw = part("BAND")
 	local band = tonum(band_raw:match("NR5G%s+Band%s+(%d+)"))
 		or tonum(band_raw:match("LTE%s+E-?UTRAN Band%s+(%d+)"))
 	local bw = band_raw:match("NR5G%s+(%d+%s*MHz)") or band_raw:match("LTE%s+([%d%.]+%s*MHz)")
 	bw = bw and trim(bw) or nil
 
 	-- get_ca_meas 只给 RSRP/rank；get_cell_info 给 band/PCI/ARFCN/带宽，按载波序号合并
-	local meas = parse_ca_meas()
-	local ci = parse_cell_info()
+	local meas = parse_ca_meas(part("CM"))
+	local ci = parse_cell_info(part("CI"))
 	local ca_list = {}
 	local pcc = {
 		role = "PCELL",
@@ -288,11 +337,11 @@ local function build_status()
 		for i = 2, #meas do ca_list[#ca_list + 1] = meas[i] end
 	end
 
-	local att = cricli("attach_state")
+	local att = part("ATT")
 	local cs = trim(att:match("CS State:%s*([^\r\n]+)") or "")
 	local ps = trim(att:match("PS State:%s*([^\r\n]+)") or "")
 
-	local wstats = cricli("wwan_stats")
+	local wstats = part("WS")
 	local tx, rx = wstats:match("bytes:%s*%(%s*(%d+)%s*/%s*(%d+)%s*%)")
 
 	-- 客户端转发的下行/上行实时计数在 rndis0；ccmni 计数由 modem 周期性汇总
@@ -300,7 +349,7 @@ local function build_status()
 	local rd_tx = tonum(rf("/sys/class/net/rndis0/statistics/tx_bytes"))
 	local net_ts = math.floor((tonumber(rf("/proc/uptime"):match("^(%S+)")) or 0) * 1000)
 
-	local wconf = cricli("wwan_config")
+	local wconf = part("WC")
 	local ipv4 = wconf:match("IPV4 IP address:%s*([%d%.]+)")
 	local ipv6 = wconf:match("IPV6 IP address:%s*([%x:]+)")
 	local dns1 = wconf:match("IPV4 Primary DNS:%s*([%d%.]+)")
@@ -312,7 +361,7 @@ local function build_status()
 	local mem_total = tonumber(meminfo:match("MemTotal:%s*(%d+)") or "")
 	local mem_avail = tonumber(meminfo:match("MemAvailable:%s*(%d+)") or "")
 
-	local temps = read_temp()
+	local temps = read_temp(part("TEMP"))
 	local battery_cap = tonumber(rf("/sys/class/power_supply/rt9467-charger/capacity"))
 	local battery_status = rf("/sys/class/power_supply/rt9467-charger/status")
 
@@ -324,7 +373,7 @@ local function build_status()
 			model = rf("/proc/sys/kernel/hostname"),
 			project = rf("/proc/cei_project_id"),
 			sw = rf("/proc/cei_sw_version"),
-			kernel = trim(sh("uname -r")),
+			kernel = trim(part("UNAME")),
 			openwrt = release:match("DISTRIB_RELEASE='([^']+)'") or "-"
 		},
 		sim = {
@@ -1899,12 +1948,19 @@ if m == "whoami" then
 end
 
 if m == "status" then
+	local ts, body = cache_read("status")
+	if ts and os.time() - ts < 1 then
+		out_raw(body)
+		return
+	end
 	local ok, res = pcall(build_status)
 	if not ok then
 		fail("读取设备状态失败: " .. tostring(res), 500)
 		return
 	end
-	out(res)
+	local js = jsonc.stringify(res)
+	cache_write("status", js)
+	out_raw(js)
 	return
 end
 
