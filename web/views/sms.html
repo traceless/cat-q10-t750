@@ -1,0 +1,85 @@
+          <div id="view-sms" class="d-none">
+            <div class="row row-cards">
+              <div class="col-lg-4">
+                <div class="card">
+                  <div class="card-header"><h3 class="card-title">发送短信</h3></div>
+                  <div class="card-body">
+                    <div class="mb-3">
+                      <label class="form-label">手机号</label>
+                      <input id="sms-number" class="form-control" placeholder="+8613800000000" autocomplete="off">
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label">内容</label>
+                      <textarea id="sms-text" class="form-control" rows="4" maxlength="70" placeholder="最多 70 个字符"></textarea>
+                    </div>
+                    <button class="btn btn-primary w-100" id="sms-send">发送</button>
+                    <div class="text-secondary small mt-2" id="sms-hint">发送依赖 SIM 与网络的短信业务。</div>
+                    <div class="text-secondary small mt-1">单条短信上限 70 个字符（中文/Unicode），超出请分条发送。</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-8">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">收件箱</h3>
+                    <div class="card-actions d-flex align-items-center gap-2">
+                      <label class="form-check form-check-inline mb-0 me-0">
+                        <input class="form-check-input" type="checkbox" id="sms-select-all">
+                        <span class="form-check-label small">全选</span>
+                      </label>
+                      <button class="btn btn-sm btn-outline-danger cq-icon-btn" id="sms-del-selected" title="批量删除" disabled>
+                        <i class="ti ti-trash-x"></i>
+                      </button>
+                      <span class="badge bg-blue-lt" id="sms-unread">0 未读</span>
+                      <button class="btn btn-sm btn-outline-secondary cq-icon-btn" id="sms-refresh" title="刷新">
+                        <i class="ti ti-refresh"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="list-group list-group-flush" id="sms-list">
+                      <div class="p-4 text-center text-secondary">加载中…</div>
+                    </div>
+                  </div>
+                  <div class="card-footer d-flex align-items-center gap-2">
+                    <div class="text-secondary small" id="sms-page-info">-</div>
+                    <div class="ms-auto btn-list">
+                      <button class="btn btn-sm btn-outline-secondary" id="sms-prev" disabled>上一页</button>
+                      <button class="btn btn-sm btn-outline-secondary" id="sms-next" disabled>下一页</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">短信转发</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary cq-icon-btn" id="fwd-test" title="测试发送">
+                        <i class="ti ti-send"></i>
+                      </button>
+                      <button class="btn btn-sm btn-primary cq-icon-btn ms-2" id="fwd-save" title="保存">
+                        <i class="ti ti-device-floppy"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                      <label class="form-check form-switch mb-0">
+                        <input class="form-check-input" type="checkbox" id="fwd-enabled">
+                        <span class="form-check-label">启用新短信自动转发</span>
+                      </label>
+                      <button class="btn btn-primary ms-auto px-3" id="fwd-add">
+                        <i class="ti ti-plus me-1"></i>新增
+                      </button>
+                    </div>
+                    <div class="row g-2" id="fwd-list">
+                      <div class="col-12 text-center text-secondary small py-3">加载中…</div>
+                    </div>
+                    <div class="text-secondary small mt-3" id="fwd-status"></div>
+                    <div class="text-secondary small mt-1">仅转发保存配置后收到的新短信；历史短信不会补发。Webhook 与邮件密码保存在设备本地。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>

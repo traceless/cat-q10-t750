@@ -1,0 +1,94 @@
+          <div id="view-speed" class="d-none">
+            <div class="row row-cards">
+              <div class="col-lg-5">
+                <div class="card">
+                  <div class="card-header"><h3 class="card-title">测速设置</h3></div>
+                  <div class="card-body">
+                    <div class="mb-3">
+                      <label class="form-label">测速方式</label>
+                      <select class="form-select" id="speed-mode">
+                        <option value="http">HTTP（清华镜像 / Cloudflare）</option>
+                        <option value="iperf">iperf3 服务器</option>
+                      </select>
+                    </div>
+                    <div class="mb-3" id="speed-http">
+                      <label class="form-label">下载节点</label>
+                      <select class="form-select" id="speed-node">
+                        <option value="tuna">清华镜像</option>
+                        <option value="ustc">中科大镜像</option>
+                        <option value="aliyun">阿里云镜像</option>
+                        <option value="huawei">华为云镜像</option>
+                      </select>
+                    </div>
+                    <div id="speed-iperf" class="d-none">
+                    <div class="mb-3">
+                      <label class="form-label">iperf3 服务器</label>
+                      <select class="form-select" id="speed-server">
+                        <option value="iperf.he.net|5201">iperf.he.net（美国）</option>
+                        <option value="speedtest.uztelecom.uz|5201">speedtest.uztelecom.uz（乌兹别克）</option>
+                        <option value="ping.online.net|5201">ping.online.net（法国）</option>
+                        <option value="iperf.worldstream.nl|5201">iperf.worldstream.nl（荷兰）</option>
+                        <option value="iperf.biznetnetworks.com|5201">iperf.biznetnetworks.com（印尼）</option>
+                        <option value="__custom__">自定义服务器</option>
+                      </select>
+                    </div>
+                    <div class="row g-3 mb-3 d-none" id="speed-custom">
+                      <div class="col-8">
+                        <label class="form-label">主机</label>
+                        <input class="form-control" id="speed-host" placeholder="example.com" autocomplete="off">
+                      </div>
+                      <div class="col-4">
+                        <label class="form-label">端口</label>
+                        <input class="form-control" id="speed-port" type="number" value="5201" min="1" max="65535">
+                      </div>
+                    </div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                      <div class="col-6">
+                        <label class="form-label">方向</label>
+                        <select class="form-select" id="speed-direction">
+                          <option value="down">下行（下载）</option>
+                          <option value="up">上行（上传）</option>
+                        </select>
+                      </div>
+                      <div class="col-6">
+                        <label class="form-label">时长</label>
+                        <select class="form-select" id="speed-duration">
+                          <option value="5">5 秒</option>
+                          <option value="10">10 秒</option>
+                          <option value="15">15 秒</option>
+                        </select>
+                      </div>
+                    </div>
+                    <button class="btn btn-primary w-100" id="speed-start">开始测速</button>
+                    <button class="btn btn-outline-secondary w-100 mt-2" id="speed-latency">延迟 / 抖动测试</button>
+                    <div class="text-secondary small mt-2" id="speed-latency-result">尚未测试延迟</div>
+                    <div class="text-secondary small mt-2">HTTP 模式开箱可用：下载走所选镜像，上传走 Cloudflare；iperf3 公共节点常繁忙，失败时请改用 HTTP 或自建服务器。测速会消耗 WAN 流量。</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-7">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">测速结果</h3>
+                    <div class="card-actions"><span class="badge bg-secondary-lt" id="speed-state">空闲</span></div>
+                  </div>
+                  <div class="card-body">
+                    <div class="row text-center mb-3">
+                      <div class="col-6">
+                        <div class="text-secondary small">下行</div>
+                        <div class="display-6 fw-bold" id="speed-down">-</div>
+                        <div class="text-secondary small">Mbps</div>
+                      </div>
+                      <div class="col-6">
+                        <div class="text-secondary small">上行</div>
+                        <div class="display-6 fw-bold" id="speed-up">-</div>
+                        <div class="text-secondary small">Mbps</div>
+                      </div>
+                    </div>
+                    <div class="text-secondary small" id="speed-meta">尚未测速</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>

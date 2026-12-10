@@ -1,0 +1,109 @@
+          <div id="view-wifi" class="d-none">
+            <div class="alert alert-info d-none" id="wifi-status"></div>
+            <div class="row row-cards">
+              <div class="col-lg-6">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">2.4G WiFi</h3>
+                    <div class="card-actions form-check form-switch mb-0">
+                      <input class="form-check-input" type="checkbox" id="wifi-2g-enabled">
+                      <label class="form-check-label" for="wifi-2g-enabled">启用</label>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="mb-3">
+                      <label class="form-label">SSID</label>
+                      <input class="form-control" id="wifi-2g-ssid" maxlength="32" autocomplete="off">
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label">密码</label>
+                      <input class="form-control" id="wifi-2g-key" maxlength="63" autocomplete="new-password">
+                    </div>
+                    <div class="row g-3">
+                      <div class="col-6">
+                        <label class="form-label">信道</label>
+                        <select class="form-select" id="wifi-2g-channel"></select>
+                      </div>
+                      <div class="col-6">
+                        <label class="form-label">频宽</label>
+                        <select class="form-select" id="wifi-2g-htmode"></select>
+                      </div>
+                    </div>
+                    <div class="form-check form-switch mt-3">
+                      <input class="form-check-input" type="checkbox" id="wifi-2g-hidden">
+                      <label class="form-check-label" for="wifi-2g-hidden">隐藏 SSID</label>
+                    </div>
+                    <div class="text-secondary small mt-2" id="wifi-2g-actual">-</div>
+                  </div>
+                  <div class="card-footer">
+                    <button class="btn btn-primary" id="wifi-2g-save">保存 2.4G</button>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-6">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">5G WiFi</h3>
+                    <div class="card-actions form-check form-switch mb-0">
+                      <input class="form-check-input" type="checkbox" id="wifi-5g-enabled">
+                      <label class="form-check-label" for="wifi-5g-enabled">启用</label>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="mb-3">
+                      <label class="form-label">SSID</label>
+                      <input class="form-control" id="wifi-5g-ssid" maxlength="32" autocomplete="off">
+                    </div>
+                    <div class="mb-3">
+                      <label class="form-label">密码</label>
+                      <input class="form-control" id="wifi-5g-key" maxlength="63" autocomplete="new-password">
+                    </div>
+                    <div class="row g-3">
+                      <div class="col-6">
+                        <label class="form-label">信道</label>
+                        <select class="form-select" id="wifi-5g-channel"></select>
+                      </div>
+                      <div class="col-6">
+                        <label class="form-label">频宽</label>
+                        <select class="form-select" id="wifi-5g-htmode"></select>
+                      </div>
+                    </div>
+                    <div class="form-check form-switch mt-3">
+                      <input class="form-check-input" type="checkbox" id="wifi-5g-hidden">
+                      <label class="form-check-label" for="wifi-5g-hidden">隐藏 SSID</label>
+                    </div>
+                    <div class="text-secondary small mt-2" id="wifi-5g-actual">-</div>
+                  </div>
+                  <div class="card-footer">
+                    <button class="btn btn-primary" id="wifi-5g-save">保存 5G</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="row row-cards mt-1">
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">WiFi 客户端</h3>
+                    <div class="card-actions text-secondary small" id="wifi-client-count">-</div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead><tr><th>频段</th><th>MAC</th><th>信号</th><th>空闲</th></tr></thead>
+                        <tbody id="wifi-clients">
+                          <tr><td colspan="4" class="text-center text-secondary py-4">-</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card"><div class="card-body text-secondary small">
+                  保存后对应频段的 AP 会重启，已连接客户端会短暂断开；启用 5G 时因 CAC 检查完整重载可能需约 3 分钟。
+                  当前固件未开放 MAC 地址过滤（厂商 hostapd 无控制接口，配置脚本忽略 maclist），客户端列表为只读。
+                </div></div>
+              </div>
+            </div>
+          </div>

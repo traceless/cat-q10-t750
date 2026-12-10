@@ -1,0 +1,29 @@
+          <div id="view-at" class="d-none">
+            <div class="row row-cards">
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">基带 AT 终端</h3>
+                    <div class="card-actions"><span class="badge bg-red-lt">谨慎操作</span></div>
+                  </div>
+                  <div class="card-body">
+                    <div class="cq-chips mb-3" id="at-quick">
+                      <button class="btn btn-sm btn-outline-secondary" data-at="ATI">ATI</button>
+                      <button class="btn btn-sm btn-outline-secondary" data-at="AT+ERAT?">AT+ERAT?</button>
+                      <button class="btn btn-sm btn-outline-secondary" data-at="AT+ECELL">AT+ECELL</button>
+                      <button class="btn btn-sm btn-outline-secondary" data-at="AT+CGSN">AT+CGSN</button>
+                      <button class="btn btn-sm btn-outline-secondary" data-at="AT+CPIN?">AT+CPIN?</button>
+                      <button class="btn btn-sm btn-outline-secondary" data-at="AT+CSQ">AT+CSQ</button>
+                      <button class="btn btn-sm btn-outline-secondary" data-at="AT+COPS?">AT+COPS?</button>
+                    </div>
+                    <pre id="at-output" class="cq-terminal">&gt; 就绪，输入 AT 指令后回车发送。</pre>
+                    <div class="d-flex gap-2 mt-3">
+                      <input id="at-input" class="form-control" placeholder="例如 AT+ERAT?" autocomplete="off">
+                      <button class="btn btn-primary" id="at-send">发送</button>
+                    </div>
+                    <div class="text-secondary small mt-2">仅允许 AT 开头指令；禁止 ; | &amp; $ ` 等 shell 字符。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>

@@ -1485,7 +1485,31 @@
 
   /* ---------- 初始化 ---------- */
 
+  /* ---------- 视图片段 ---------- */
+
+  const VIEW_FILES = ['dashboard', 'band', 'wifi', 'sms', 'traffic', 'speed', 'system', 'at'];
+
+  async function loadViews() {
+    const host = $('views-host');
+    if (!host) return;
+    try {
+      const parts = await Promise.all(VIEW_FILES.map(function (name) {
+        return fetch('views/' + name + '.html', { cache: 'no-store' })
+          .then(function (r) {
+            if (!r.ok) throw new Error(name + ' 加载失败（HTTP ' + r.status + '）');
+            return r.text();
+          });
+      }));
+      host.innerHTML = parts.join('\n');
+    } catch (e) {
+      host.innerHTML = '<div class="alert alert-danger">页面模块加载失败：' +
+        ((e && e.message) || '未知错误') + '，请刷新重试。</div>';
+      throw e;
+    }
+  }
+
   async function init() {
+    await loadViews();
     initTheme();
     bindDrawer();
     bindNav();

@@ -1,0 +1,101 @@
+          <div id="view-system" class="d-none">
+            <div class="row row-cards">
+              <div class="col-md-6">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">设备信息</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary" id="sys-imei-edit">修改 IMEI</button>
+                      <button class="btn btn-sm btn-outline-danger" id="sys-reboot">重启设备</button>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="cq-kv"><span>型号</span><b id="sys-model">-</b></div>
+                    <div class="cq-kv"><span>固件</span><b id="sys-firmware">-</b></div>
+                    <div class="cq-kv"><span>内核</span><b id="sys-kernel">-</b></div>
+                    <div class="cq-kv"><span>架构</span><b id="sys-arch">-</b></div>
+                    <div class="cq-kv"><span>运行时长</span><b id="sys-uptime">-</b></div>
+                    <div class="cq-kv"><span>负载</span><b id="sys-load">-</b></div>
+                    <div class="cq-kv"><span>IMSI</span><b id="sys-imsi">-</b></div>
+                    <div class="cq-kv"><span>ICCID</span><b id="sys-iccid">-</b></div>
+                    <div class="cq-kv"><span>IMEI</span><b id="sys-imei">-</b></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div class="card">
+                  <div class="card-header"><h3 class="card-title">WAN / 资源</h3></div>
+                  <div class="card-body">
+                    <div class="cq-kv"><span>WAN IP</span><b id="sys-wan-ip">-</b></div>
+                    <div class="cq-kv"><span>DNS</span><b id="sys-dns">-</b></div>
+                    <div class="cq-kv"><span>WAN 流量</span><b id="sys-wan-traffic">-</b></div>
+                    <div class="cq-kv"><span>内存</span><b id="sys-mem">-</b></div>
+                    <div class="cq-kv"><span>/data</span><b id="sys-data">-</b></div>
+                    <div class="cq-kv"><span>/tmp</span><b id="sys-tmp">-</b></div>
+                    <div class="cq-kv"><span>2.4G 流量</span><b id="sys-wifi-2g">-</b></div>
+                    <div class="cq-kv"><span>5G 流量</span><b id="sys-wifi-5g">-</b></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">PDP / QoS 会话</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary" id="qos-refresh">刷新</button>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead><tr><th>CID</th><th>Bearer</th><th>APN</th><th>IP</th><th>网关</th><th>DNS</th></tr></thead>
+                        <tbody id="qos-sessions">
+                          <tr><td colspan="6" class="text-center text-secondary py-4">加载中…</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">审计日志</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary" id="sys-audit-refresh">刷新</button>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead><tr><th>时间</th><th>用户</th><th>操作</th><th>详情</th></tr></thead>
+                        <tbody id="sys-audit">
+                          <tr><td colspan="4" class="text-center text-secondary py-4">加载中…</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div class="card-footer d-flex align-items-center justify-content-between">
+                    <div class="small text-secondary" id="sys-audit-info">第 1 / 1 页</div>
+                    <div class="btn-group">
+                      <button class="btn btn-sm btn-outline-secondary" id="sys-audit-prev">上一页</button>
+                      <button class="btn btn-sm btn-outline-secondary" id="sys-audit-next">下一页</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">系统日志</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary" id="sys-log-refresh">刷新</button>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <pre class="cq-log" id="sys-log">加载中…</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>

@@ -1,0 +1,57 @@
+          <div id="view-traffic" class="d-none">
+            <div class="row row-cards">
+              <div class="col-lg-4">
+                <div class="card">
+                  <div class="card-body">
+                    <div class="text-secondary small">本月已用</div>
+                    <div class="display-5 fw-bold" id="traffic-month">-</div>
+                    <div class="progress progress-sm mb-3">
+                      <div class="progress-bar" id="traffic-bar" style="width:0%"></div>
+                    </div>
+                    <div class="cq-kv"><span>今日已用</span><b id="traffic-day">-</b></div>
+                    <div class="cq-kv"><span>累计统计</span><b id="traffic-total">-</b></div>
+                    <div class="cq-kv"><span>统计接口</span><b id="traffic-iface">-</b></div>
+                    <div class="text-secondary small mt-2" id="traffic-status">读取中…</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-8">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">套餐与限额</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-danger" id="traffic-reset">重置统计</button>
+                      <button class="btn btn-sm btn-primary ms-2" id="traffic-save">保存</button>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <label class="form-check form-switch mb-3">
+                      <input class="form-check-input" type="checkbox" id="traffic-enabled">
+                      <span class="form-check-label">启用月度限额</span>
+                    </label>
+                    <div class="row g-3">
+                      <div class="col-md-6">
+                        <label class="form-label">套餐额度（GB，0 表示不限）</label>
+                        <input class="form-control" id="traffic-quota" type="number" min="0" step="0.1">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">账单日（1-28）</label>
+                        <input class="form-control" id="traffic-billing" type="number" min="1" max="28">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">采样间隔（秒）</label>
+                        <input class="form-control" id="traffic-sample" type="number" min="10" max="600">
+                      </div>
+                      <div class="col-md-6 d-flex align-items-end">
+                        <label class="form-check form-switch mb-2">
+                          <input class="form-check-input" type="checkbox" id="traffic-cutoff">
+                          <span class="form-check-label">超限后阻断 LAN 上网</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="text-secondary small mt-2">超限断网只阻断 LAN 到蜂窝 WAN 的转发，管理页面、短信和内网不受影响。建议保持开启二次确认。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>

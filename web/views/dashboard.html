@@ -1,0 +1,137 @@
+          <div id="view-dashboard">
+            <!-- 状态条 -->
+            <div class="card mb-3">
+              <div class="card-body py-3">
+                <div class="d-flex flex-wrap align-items-center gap-3">
+                  <div class="d-flex align-items-center gap-2">
+                    <h2 class="mb-0" id="hero-operator">Cat Q10</h2>
+                    <span class="badge bg-green-lt" id="dev-online">在线</span>
+                  </div>
+                  <div class="cq-hero-meta" id="hero-meta">正在读取设备信息…</div>
+                  <div class="ms-auto d-flex align-items-center gap-3">
+                    <div class="cq-speed-group">
+                      <div class="cq-speed">
+                        <span class="cq-speed-ic"><i class="ti ti-arrow-down"></i></span>
+                        <div class="cq-speed-txt">
+                          <span class="cq-speed-k">下行</span>
+                          <span class="cq-speed-v" id="rate-down">-</span>
+                        </div>
+                      </div>
+                      <div class="cq-speed">
+                        <span class="cq-speed-ic up"><i class="ti ti-arrow-up"></i></span>
+                        <div class="cq-speed-txt">
+                          <span class="cq-speed-k">上行</span>
+                          <span class="cq-speed-v" id="rate-up">-</span>
+                        </div>
+                      </div>
+                    </div>
+                    <button class="btn btn-outline-secondary cq-icon-btn" id="refresh-btn" title="刷新">
+                      <i class="ti ti-refresh"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 信号 + 流量 -->
+            <div class="row row-cards mb-3">
+              <div class="col-lg-6">
+                <div class="card h-100">
+                  <div class="card-body">
+                    <div class="d-flex align-items-center justify-content-between gap-3">
+                      <div>
+                        <div class="text-secondary mb-2">信号质量</div>
+                        <div class="cq-stat" id="sig-level">-</div>
+                        <div class="text-secondary small" id="sig-desc">-</div>
+                        <div class="mt-3 small">SNR <b id="snr-val">-</b> dB <span class="text-secondary" id="snr-desc">-</span></div>
+                        <div class="cq-bars mt-2" id="sig-bars"><i></i><i></i><i></i><i></i><i></i></div>
+                      </div>
+                      <div class="cq-ring" id="rsrp-ring" style="--p:0">
+                        <div class="cq-ring-inner">
+                          <div class="cq-ring-val" id="rsrp-val">-</div>
+                          <div class="cq-ring-unit">RSRP dBm</div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-6">
+                <div class="card h-100">
+                  <div class="card-header">
+                    <h3 class="card-title">本月流量</h3>
+                    <div class="card-actions"><a class="small" href="#/traffic">流量设置</a></div>
+                  </div>
+                  <div class="card-body">
+                    <div class="cq-stat" id="dash-month">-</div>
+                    <div class="progress mt-2" style="height:6px">
+                      <div class="progress-bar" id="dash-quota-bar" style="width:0%"></div>
+                    </div>
+                    <div class="text-secondary small mt-2" id="dash-quota-text">限额读取中…</div>
+                    <div class="d-flex justify-content-between mt-3 text-secondary small">
+                      <span>今日 <b id="dash-day">-</b></span>
+                      <span>IPv4 <b id="dash-ipv4">-</b></span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 设备健康 -->
+            <div class="row row-cards mb-3">
+              <div class="col-sm-4">
+                <div class="card"><div class="card-body">
+                  <div class="text-secondary mb-2">温度</div>
+                  <div class="cq-stat"><span id="dash-temp">-</span><span class="cq-unit">°C</span></div>
+                  <div class="text-secondary small">SoC</div>
+                </div></div>
+              </div>
+              <div class="col-sm-4">
+                <div class="card"><div class="card-body">
+                  <div class="text-secondary mb-2">电量</div>
+                  <div class="cq-stat"><span id="dash-batt">-</span><span class="cq-unit">%</span></div>
+                  <div class="text-secondary small" id="dash-batt-state">-</div>
+                </div></div>
+              </div>
+              <div class="col-sm-4">
+                <div class="card"><div class="card-body">
+                  <div class="text-secondary mb-2">运行时长</div>
+                  <div class="cq-stat cq-stat-sm" id="uptime-val">-</div>
+                  <div class="text-secondary small" id="load-val">负载 -</div>
+                </div></div>
+              </div>
+            </div>
+
+            <!-- 快捷操作 -->
+            <div class="row row-cards mb-3">
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header"><h3 class="card-title">快捷操作</h3></div>
+                  <div class="card-body">
+                    <div class="cq-btn-grid cq-btn-grid-wide">
+                      <a class="btn btn-outline-secondary" href="#/band">锁频与小区</a>
+                      <a class="btn btn-outline-secondary" href="#/speed">测速</a>
+                      <a class="btn btn-outline-secondary" href="#/sms">短信</a>
+                      <button class="btn btn-outline-secondary" id="quick-reboot">重启设备</button>
+                    </div>
+                    <div class="d-flex align-items-center mt-3 mb-2">
+                      <span class="text-secondary small">网络模式</span>
+                      <span class="small fw-bold" id="rat-current"></span>
+                    </div>
+                    <div class="cq-btn-grid cq-btn-grid-wide">
+                      <button class="btn btn-outline-secondary" id="rat-both">4G + 5G</button>
+                      <button class="btn btn-outline-secondary" id="rat-nr">仅 5G</button>
+                      <button class="btn btn-outline-secondary" id="rat-lte">仅 4G</button>
+                    </div>
+                    <div class="text-secondary small mt-3">
+                      切换网络模式后 modem 会重新注册，期间 10–30 秒内可能短暂断网；90 秒内未点击「保持」将自动还原。
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="text-secondary small text-center mt-4">
+              数据更新于 <span id="updated-at">-</span> · 每 3 秒自动刷新
+            </div>
+          </div>
