@@ -889,19 +889,17 @@
         </div>
         <div class="modal-body">
           <input type="hidden" id="fwd-edit-id">
-          <div class="row g-3">
-            <div class="col-md-4">
-              <label class="form-label">渠道类型</label>
-              <select class="form-select" id="fwd-type">
-                <option value="dingtalk">钉钉</option>
-                <option value="feishu">飞书</option>
-                <option value="email">邮件</option>
-              </select>
-            </div>
-            <div class="col-md-8">
-              <label class="form-label">名称</label>
-              <input class="form-control" id="fwd-name" maxlength="60" placeholder="例如：运维群 / 值班邮箱">
-            </div>
+          <div class="mb-3">
+            <label class="form-label">名称</label>
+            <input class="form-control" id="fwd-name" maxlength="60" placeholder="例如：运维群 / 值班邮箱">
+          </div>
+          <div>
+            <label class="form-label">渠道类型</label>
+            <select class="form-select" id="fwd-type">
+              <option value="dingtalk">钉钉</option>
+              <option value="feishu">飞书</option>
+              <option value="email">邮件</option>
+            </select>
           </div>
           <div id="fwd-fields-webhook" class="mt-3">
             <label class="form-label">Webhook 地址</label>
