@@ -156,6 +156,11 @@ body {
   padding: 14px 0;
 }
 
+/* Tabler 的 .page-wrapper .page-header 优先级更高，需要单独覆盖 */
+.page-wrapper .page-header {
+  margin-top: 0;
+}
+
 .page-pretitle {
   color: var(--cq-text-3);
   font-size: 12px;
