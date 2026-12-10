@@ -81,24 +81,34 @@
             <!-- 设备健康 -->
             <div class="row row-cards mb-3">
               <div class="col-sm-4">
-                <div class="card"><div class="card-body">
+                <div class="card h-100"><div class="card-body">
                   <div class="text-secondary mb-2">温度</div>
                   <div class="cq-stat"><span id="dash-temp">-</span><span class="cq-unit">°C</span></div>
                   <div class="text-secondary small">SoC</div>
                 </div></div>
               </div>
               <div class="col-sm-4">
-                <div class="card"><div class="card-body">
-                  <div class="text-secondary mb-2">电量</div>
-                  <div class="cq-stat"><span id="dash-batt">-</span><span class="cq-unit">%</span></div>
-                  <div class="text-secondary small" id="dash-batt-state">-</div>
+                <div class="card h-100"><div class="card-body">
+                  <div class="d-flex justify-content-between small mb-1">
+                    <span>CPU</span><b id="cpu-val">-</b>
+                  </div>
+                  <div class="progress mb-2" style="height:4px">
+                    <div class="progress-bar bg-blue" id="cpu-bar" style="width:0%"></div>
+                  </div>
+                  <div class="d-flex justify-content-between small mb-1">
+                    <span>内存</span><b id="mem-val">-</b>
+                  </div>
+                  <div class="progress" style="height:4px">
+                    <div class="progress-bar bg-green" id="mem-bar" style="width:0%"></div>
+                  </div>
+                  <div class="text-secondary small mt-1" id="load-val">负载 -</div>
                 </div></div>
               </div>
               <div class="col-sm-4">
-                <div class="card"><div class="card-body">
+                <div class="card h-100"><div class="card-body">
                   <div class="text-secondary mb-2">运行时长</div>
                   <div class="cq-stat cq-stat-sm" id="uptime-val">-</div>
-                  <div class="text-secondary small" id="load-val">负载 -</div>
+                  <div class="text-secondary small mt-1">电池 <b id="dash-batt">-</b>% · <span id="dash-batt-state">-</span></div>
                 </div></div>
               </div>
             </div>

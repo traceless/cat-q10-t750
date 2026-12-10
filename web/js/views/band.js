@@ -152,8 +152,9 @@
         '<td>' + (c.arfcn || '-') + '</td>' +
         '<td>' + rsrp + '</td>' +
         '<td class="text-end">' +
-        '<button class="btn btn-sm btn-outline-primary" data-lock-pci="' + c.pci + '"' +
-        ' data-lock-arfcn="' + (c.arfcn || '') + '" data-lock-band="' + band + '">锁定</button>' +
+        '<button class="btn btn-outline-primary cq-icon-btn" title="锁定" data-lock-pci="' + c.pci + '"' +
+        ' data-lock-arfcn="' + (c.arfcn || '') + '" data-lock-band="' + band + '">' +
+        '<i class="ti ti-lock"></i></button>' +
         '</td></tr>';
     }).join('');
   }

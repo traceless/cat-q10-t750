@@ -90,7 +90,8 @@
       if (!b) return;
       (b.clients || []).forEach(function (c) {
         const inact = (c.inactive === undefined) ? '-' : (c.inactive >= 1000 ? (c.inactive / 1000).toFixed(1) + ' s' : c.inactive + ' ms');
-        rows.push('<tr><td>' + WIFI_LABEL[band] + '</td><td>' + c.mac + '</td><td>' +
+        rows.push('<tr><td>' + WIFI_LABEL[band] + '</td><td><b>' + (c.ip || '-') + '</b>' +
+          '<div class="text-secondary small">' + c.mac + '</div></td><td>' +
           (c.signal === undefined ? '-' : c.signal + ' dBm') + '</td><td>' + inact + '</td></tr>');
       });
     });
@@ -113,6 +114,7 @@
   function pollWifi(band, ssid, enabled) {
     if (wifiPollTimer) { clearTimeout(wifiPollTimer); wifiPollTimer = null; }
     let attempts = 0;
+    let finished = false;
     function tick() {
       attempts++;
       if (attempts > 20) {
@@ -125,6 +127,8 @@
         const b = (d.bands || {})[band];
         const applied = enabled ? (b && b.actual_ssid === ssid) : (b && !b.enabled);
         if (applied) {
+          if (finished) return;
+          finished = true;
           setWifiStatus('WiFi 配置已生效', 'success');
           toast('WiFi 配置已生效', 'success');
         } else {
@@ -165,7 +169,6 @@
         hidden: hidden, channel: channel, htmode: htmode
       });
       setWifiStatus('配置已提交，WiFi 正在重启…', 'info');
-      toast('配置已提交', 'dark');
       pollWifi(band, ssid, enabled);
     } catch (e) {
       setWifiStatus((e && e.message) || '保存失败', 'danger');

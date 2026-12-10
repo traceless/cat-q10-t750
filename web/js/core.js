@@ -290,8 +290,7 @@
 
     $('hero-meta').textContent = [
       ratText,
-      cell.band ? ('n' + cell.band) : '',
-      cell.bw || ''
+      cell.band ? ('n' + cell.band) : ''
     ].filter(Boolean).join(' · ');
 
     const ratMode = d.lock && d.lock.rat;
@@ -328,10 +327,22 @@
     $('snr-val').textContent = (snr === null ? '-' : snr);
     $('snr-desc').textContent = snrQuality(snr);
     $('uptime-val').textContent = fmtUptime(d.uptime);
-    $('load-val').textContent = '负载 ' + (d.load || '-');
+    const loadEl = $('load-val');
+    if (loadEl) loadEl.textContent = '负载 ' + (d.load || '-');
     $('dash-temp').textContent = (temp.soc !== undefined) ? temp.soc : '-';
     $('dash-batt').textContent = (bat.capacity !== undefined) ? bat.capacity : '-';
     $('dash-batt-state').textContent = bat.status || '-';
+
+    // 资源占用：CPU 使用率 + 内存占用
+    const mem = d.mem || {};
+    const memUsed = Math.max(0, (mem.total || 0) - (mem.available || 0));
+    const memPct = mem.total ? Math.round(memUsed / mem.total * 100) : 0;
+    $('cpu-val').textContent = isFinite(Number(d.cpu)) ? d.cpu + '%' : '-';
+    $('cpu-bar').style.width = (isFinite(Number(d.cpu)) ? d.cpu : 0) + '%';
+    $('mem-val').textContent = Math.round(memUsed / 1024) + ' / ' + Math.round((mem.total || 0) / 1024) +
+      ' MB (' + memPct + '%)';
+    $('mem-bar').style.width = memPct + '%';
+    $('mem-bar').className = 'progress-bar ' + (memPct > 85 ? 'bg-red' : memPct > 65 ? 'bg-yellow' : 'bg-green');
     $('dash-ipv4').textContent = net.ipv4 || '-';
     updateRates(net);
 

@@ -97,6 +97,14 @@
       return request('wifi_set', { method: 'POST', body: payload });
     },
 
+    lan: function () {
+      return request('lan');
+    },
+
+    lanSet: function (payload) {
+      return request('lan_set', { method: 'POST', body: payload });
+    },
+
     sms: function () {
       return request('sms');
     },
@@ -123,10 +131,6 @@
 
     ussd: function (code) {
       return request('ussd', { method: 'POST', body: { code: code, confirm: true } });
-    },
-
-    qos: function () {
-      return request('qos');
     },
 
     traffic: function () {

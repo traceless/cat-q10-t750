@@ -20,23 +20,86 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  /* ---------- QoS ---------- */
+  /* ---------- 局域网 ---------- */
 
-  async function loadQos() {
+  const LAN_DEFAULT = {
+    ipaddr: '192.168.1.1',
+    netmask: '255.255.255.0',
+    pool_start: '192.168.1.100',
+    pool_end: '192.168.1.200',
+    leasetime: '12h'
+  };
+
+  function lanDhcpToggle() {
+    const on = $('lan-dhcp').checked;
+    ['lan-pool-start', 'lan-pool-end', 'lan-lease'].forEach(function (id) {
+      $(id).disabled = !on;
+    });
+  }
+
+  function fillLan(d) {
+    $('lan-ip').value = d.ipaddr || '';
+    $('lan-mask').value = d.netmask || '255.255.255.0';
+    $('lan-dhcp').checked = !!d.dhcp;
+    $('lan-pool-start').value = d.pool_start || '';
+    $('lan-pool-end').value = d.pool_end || '';
+    $('lan-lease').value = d.leasetime || '12h';
+    lanDhcpToggle();
+  }
+
+  async function loadLan() {
     try {
-      const r = await CQAPI.qos();
-      const rows = (r.sessions || []).map(function (s) {
-        return '<tr><td>' + escHtml(String(s.cid || '-')) + '</td><td>' +
-          escHtml(String(s.bearer || '-')) + '</td><td>' + escHtml(s.apn || '-') +
-          '</td><td>' + escHtml(s.ip || '-') + '</td><td>' + escHtml(s.gateway || '-') +
-          '</td><td>' + escHtml([s.dns1, s.dns2].filter(Boolean).join(', ') || '-') + '</td></tr>';
-      }).join('');
-      $('qos-sessions').innerHTML = rows ||
-        '<tr><td colspan="6" class="text-center text-secondary py-4">当前无活动 PDP 会话</td></tr>';
+      fillLan(await CQAPI.lan());
     } catch (e) {
-      $('qos-sessions').innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">' +
-        escHtml((e && e.message) || '读取失败') + '</td></tr>';
+      if (e && e.code === 401) { showLogin(); return; }
+      toast((e && e.message) || '读取局域网配置失败', 'danger');
     }
+  }
+
+  async function saveLan() {
+    const ip = $('lan-ip').value.trim();
+    const mask = $('lan-mask').value;
+    const dhcp = $('lan-dhcp').checked;
+    const start = $('lan-pool-start').value.trim();
+    const end = $('lan-pool-end').value.trim();
+    const lease = $('lan-lease').value;
+    const ipRe = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+    if (!ipRe.test(ip)) { toast('IP 地址格式不正确', 'warning'); return; }
+    if (dhcp && (!ipRe.test(start) || !ipRe.test(end))) {
+      toast('DHCP 地址池格式不正确', 'warning');
+      return;
+    }
+
+    const desc = '将把 LAN 地址改为 ' + ip + '（' + mask + '）' +
+      (dhcp ? '，DHCP 池 ' + start + ' - ' + end : '，并关闭 DHCP') +
+      '。当前连接会断开，需要重新连接到新网段。确定继续？';
+    const ok = await confirmDialog('应用局域网设置', desc, '保存并应用');
+    if (!ok) return;
+
+    try {
+      const r = await CQAPI.lanSet({
+        ipaddr: ip, netmask: mask, dhcp: dhcp,
+        pool_start: start, pool_end: end, leasetime: lease
+      });
+      $('lan-status').classList.remove('d-none');
+      if (r.changed) {
+        $('lan-status').className = 'alert alert-warning mt-3';
+        $('lan-status').textContent = '地址将在 ' + r.delay + ' 秒后变为 ' + r.new_ip +
+          '，请将本机重新连接到新网段后访问 http://' + r.new_ip + '/app/ 。';
+        toast('LAN 地址已改为 ' + r.new_ip + '，' + r.delay + ' 秒后生效', 'warning');
+      } else {
+        $('lan-status').className = 'alert alert-success mt-3';
+        $('lan-status').textContent = '局域网设置已保存并生效。';
+        toast('局域网设置已保存', 'success');
+      }
+    } catch (e) {
+      toast((e && e.message) || '保存失败', 'danger');
+    }
+  }
+
+  function resetLan() {
+    fillLan(Object.assign({ dhcp: true }, LAN_DEFAULT));
   }
 
   /* ---------- 系统信息 ---------- */
@@ -54,6 +117,7 @@
 
     const wan = s.wan || {};
     $('sys-wan-ip').textContent = wan.ip || '-';
+    $('sys-wan-v6').textContent = wan.ipv6 || '-';
     $('sys-dns').textContent = (wan.dns || []).join(', ') || '-';
     const tr = wan.traffic || {};
     $('sys-wan-traffic').textContent = '↓ ' + fmtBytes(tr.rx_bytes) + ' / ↑ ' + fmtBytes(tr.tx_bytes);
@@ -109,6 +173,7 @@
     'traffic.reset': '重置流量统计',
     'imei.set': '修改 IMEI',
     'imei.set_fail': '修改 IMEI 失败',
+    'lan.set': '修改局域网',
     'login.ok': '登录成功',
     'login.fail': '登录失败',
     'system.reboot': '重启设备'
@@ -167,7 +232,9 @@
 
 
   function bind() {
-    $('qos-refresh').addEventListener('click', loadQos);
+    $('lan-dhcp').addEventListener('change', lanDhcpToggle);
+    $('lan-save').addEventListener('click', saveLan);
+    $('lan-default').addEventListener('click', resetLan);
     $('sys-log-refresh').addEventListener('click', loadLogs);
     $('sys-audit-refresh').addEventListener('click', loadAudit);
     $('sys-audit-filter').addEventListener('input', function () {
@@ -218,7 +285,7 @@
   }
 
   function show() {
-    loadSystem(); loadLogs(); loadAudit(); loadQos();
+    loadSystem(); loadLogs(); loadAudit(); loadLan();
   }
 
   CQ.register('system', { init: bind, show: show });

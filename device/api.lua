@@ -62,6 +62,28 @@ local function cache_write(key, body)
 	f:close()
 end
 
+-- 两次 /proc/stat 采样求 CPU 使用率（首次调用返回 nil）
+local function cpu_usage()
+	local cpu = rf("/proc/stat"):match("^cpu%s+([^\r\n]+)")
+	if not cpu then return nil end
+	local vals = {}
+	for v in cpu:gmatch("%d+") do vals[#vals + 1] = tonumber(v) end
+	local idle = (vals[4] or 0) + (vals[5] or 0)
+	local total = 0
+	for i = 1, math.min(8, #vals) do total = total + vals[i] end
+
+	local _, prev = cache_read("cpu")
+	cache_write("cpu", idle .. " " .. total)
+
+	if not prev then return nil end
+	local pidle, ptotal = prev:match("^(%d+)%s+(%d+)")
+	pidle, ptotal = tonumber(pidle), tonumber(ptotal)
+	if not ptotal or total <= ptotal then return nil end
+	local usage = (1 - (idle - pidle) / (total - ptotal)) * 100
+	if usage < 0 then usage = 0 elseif usage > 100 then usage = 100 end
+	return math.floor(usage + 0.5)
+end
+
 local function tonum(v)
 	return tonumber(v)
 end
@@ -438,6 +460,7 @@ local function build_status()
 			return {}
 		end)(),
 		server_time = os.date("%Y-%m-%d %H:%M:%S"),
+		cpu = cpu_usage(),
 		stale = (part("WS") == "" or part("CI") == "")
 	}
 end
@@ -702,6 +725,18 @@ local function wifi_sections()
 	return cfg, types
 end
 
+local function ip_by_mac()
+	local map = {}
+	for line in rf("/tmp/dhcp.leases"):gmatch("[^\r\n]+") do
+		local mac, ip = line:match("^%S+%s+(%S+)%s+(%S+)")
+		if mac then map[mac:lower()] = ip end
+	end
+	for ip, mac in sh("ip -4 neigh show"):gmatch("([%d%.]+)%s+dev%s+%S+%s+lladdr%s+([%x:]+)") do
+		if map[mac:lower()] == nil then map[mac:lower()] = ip end
+	end
+	return map
+end
+
 local function wifi_band_info(cfg, types)
 	local wc = rf(WIFI_CONFIG)
 	local ifname = {
@@ -729,12 +764,13 @@ local function wifi_band_info(cfg, types)
 				local width = tonumber(info:match("width:%s*(%d+)%s*MHz"))
 
 				local clients = {}
+				local ips = ip_by_mac()
 				local dump = sh(IW .. " dev " .. name .. " station dump")
 				local cur
 				for line in dump:gmatch("[^\r\n]+") do
 					local mac = line:match("^Station%s+([%x:]+)")
 					if mac then
-						cur = { mac = mac }
+						cur = { mac = mac, ip = ips[mac:lower()] }
 						clients[#clients + 1] = cur
 					elseif cur then
 						local sig = line:match("signal:%s*(-?%d+)")
@@ -869,6 +905,166 @@ if m == "wifi_set" then
 		"touch /tmp/cq10_wifi_reload.done ) >/dev/null 2>&1 &")
 
 	out({ ok = true, message = "配置已保存，WiFi 正在重启", reloading = true })
+	return
+end
+
+-- ---------------------------------------------------------------- 局域网（LAN）
+
+local function ip2n(ip)
+	if type(ip) ~= "string" then return nil end
+	local a, b, c, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+	if not a then return nil end
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+	if a > 255 or b > 255 or c > 255 or d > 255 then return nil end
+	return ((a * 256 + b) * 256 + c) * 256 + d
+end
+
+local function n2ip(n)
+	return string.format("%d.%d.%d.%d",
+		math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256,
+		math.floor(n / 256) % 256, n % 256)
+end
+
+local function is_private_ip(n)
+	local a = math.floor(n / 16777216) % 256
+	local b = math.floor(n / 65536) % 256
+	if a == 10 then return true end
+	if a == 192 and b == 168 then return true end
+	if a == 172 and b >= 16 and b <= 31 then return true end
+	return false
+end
+
+if m == "lan" then
+	local ip = trim(sh("uci -q get network.lan.ipaddr"))
+	local mask = trim(sh("uci -q get network.lan.netmask"))
+	if mask == "" then mask = "255.255.255.0" end
+	local ignore = trim(sh("uci -q get dhcp.lan.ignore"))
+	local start = tonumber((trim(sh("uci -q get dhcp.lan.start")))) or 100
+	local limit = tonumber((trim(sh("uci -q get dhcp.lan.limit")))) or 150
+	if limit < 1 then limit = 1 end
+	local leasetime = trim(sh("uci -q get dhcp.lan.leasetime"))
+	if leasetime == "" then leasetime = "12h" end
+
+	local pool_start, pool_end
+	local n, net = ip2n(ip), ip2n(mask)
+	if n and net then
+		local block = 4294967296 - net
+		if block > 0 and block < 4294967296 then
+			local base = n - (n % block)
+			pool_start = n2ip(base + start)
+			pool_end = n2ip(base + start + limit - 1)
+		end
+	end
+
+	out({
+		ok = true,
+		ipaddr = ip,
+		netmask = mask,
+		dhcp = (ignore ~= "1"),
+		pool_start = pool_start,
+		pool_end = pool_end,
+		leasetime = leasetime
+	})
+	return
+end
+
+if m == "lan_set" then
+	local body = req_body
+	local ip = trim(body.ipaddr or "")
+	local mask = body.netmask or "255.255.255.0"
+	local dhcp = body.dhcp and true or false
+	local leasetime = body.leasetime or "12h"
+
+	if mask ~= "255.255.255.0" and mask ~= "255.255.0.0" then
+		fail("子网掩码仅支持 255.255.255.0 或 255.255.0.0", 400)
+		return
+	end
+	local n = ip2n(ip)
+	if not n then fail("IP 地址格式不正确", 400) return end
+	if n < 16777216 or n > 4286513663 then
+		fail("IP 地址超出私有网段范围", 400)
+		return
+	end
+	if not is_private_ip(n) then
+		fail("仅支持私有网段（10.x / 172.16-31.x / 192.168.x）", 400)
+		return
+	end
+
+	local net = ip2n(mask)
+	local block = 4294967296 - net
+	local base = n - (n % block)
+	local bcast = base + block - 1
+	if n == base or n == bcast then
+		fail("IP 地址不能是网络地址或广播地址", 400)
+		return
+	end
+
+	local ps, pe
+	if dhcp then
+		ps = ip2n(trim(body.pool_start or ""))
+		pe = ip2n(trim(body.pool_end or ""))
+		if not ps or not pe then fail("DHCP 地址池格式不正确", 400) return end
+		if ps < base + 1 or pe > bcast - 1 then
+			fail("DHCP 地址池必须位于当前网段内", 400)
+			return
+		end
+		if ps > pe then fail("地址池起始地址不能大于结束地址", 400) return end
+		if ps <= n and n <= pe then
+			fail("地址池不能包含路由器自身地址", 400)
+			return
+		end
+		if pe - ps + 1 > 1000 then
+			fail("DHCP 地址池过大（上限 1000 个）", 400)
+			return
+		end
+	end
+
+	local lt_ok = false
+	for _, v in ipairs({ "1h", "6h", "12h", "24h", "168h" }) do
+		if leasetime == v then lt_ok = true end
+	end
+	if not lt_ok then leasetime = "12h" end
+
+	local old_ip = trim(sh("uci -q get network.lan.ipaddr"))
+	local cmds = {
+		"uci set network.lan.proto=static",
+		"uci set network.lan.ipaddr=" .. shq(ip),
+		"uci set network.lan.netmask=" .. shq(mask),
+		"uci set dhcp.lan.ignore=" .. (dhcp and "0" or "1")
+	}
+	if dhcp then
+		local startoff = ps - base
+		local limitn = pe - ps + 1
+		cmds[#cmds + 1] = "uci set dhcp.lan.start=" .. tostring(startoff)
+		cmds[#cmds + 1] = "uci set dhcp.lan.limit=" .. tostring(limitn)
+		cmds[#cmds + 1] = "uci set dhcp.lan.leasetime=" .. shq(leasetime)
+	end
+	cmds[#cmds + 1] = "uci commit network"
+	cmds[#cmds + 1] = "uci commit dhcp"
+
+	if not run_ok(table.concat(cmds, " && ")) then
+		fail("写入局域网配置失败", 500)
+		return
+	end
+
+	local changed = (old_ip ~= ip)
+	if changed then
+		os.execute("( sleep 5; /sbin/reload_config ) >/dev/null 2>&1 &")
+	else
+		os.execute("( /sbin/reload_config ) >/dev/null 2>&1 &")
+	end
+
+	audit("lan.set", "ip=" .. ip .. " mask=" .. mask .. " dhcp=" .. tostring(dhcp) ..
+		(dhcp and (" pool=" .. trim(body.pool_start or "") .. "-" .. trim(body.pool_end or "")) or ""))
+
+	out({
+		ok = true,
+		changed = changed,
+		old_ip = old_ip,
+		new_ip = ip,
+		delay = changed and 5 or 0,
+		message = changed and "配置已保存，5 秒后生效" or "配置已保存"
+	})
 	return
 end
 
@@ -1521,6 +1717,7 @@ if m == "system" then
 	local nd = netdev()
 	local wconf = cricli("wwan_config")
 	local wan_ip = wconf:match("IPV4 IP address:%s*([%d%.]+)")
+	local wan_ipv6 = wconf:match("IPV6 IP address:%s*([%x:]+)")
 	local dns = {}
 	for ip in rf("/etc/resolv.conf"):gmatch("nameserver%s+([%d%.]+)") do dns[#dns + 1] = ip end
 
@@ -1532,7 +1729,7 @@ if m == "system" then
 		uptime = math.floor(up), load = { tonumber(l1), tonumber(l5), tonumber(l15) },
 		memory = { total = mem.MemTotal, available = mem.MemAvailable },
 		storage = { data = df("/data"), tmp = df("/tmp") },
-		wan = { ip = wan_ip, dns = dns,
+		wan = { ip = wan_ip, ipv6 = wan_ipv6, dns = dns,
 			traffic = nd["ccmni2"], stats = trim(cricli("wwan_stats")) },
 		wifi = { ["2g"] = nd["muap0"], ["5g"] = nd["uap0"] },
 		imsi = trim(cricli("imsi"):match("IMSI:%s*(%d+)") or ""),
