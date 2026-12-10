@@ -12,7 +12,8 @@ for c in "./.venv/bin/python" "python3"; do
 done
 
 if [ -z "$PY" ]; then
-  echo "缺少 asyncssh，请先执行：python3 -m pip install asyncssh"
+  echo "缺少 asyncssh，请先执行："
+  echo "  python3 -m venv .venv && .venv/bin/pip install -r tools/requirements.txt"
   exit 1
 fi
 
