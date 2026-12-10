@@ -2,8 +2,10 @@
 # Cat Q10 控制台部署脚本（M0）
 import argparse
 import asyncio
+import json
 import os
 import posixpath
+import shlex
 import sys
 
 import asyncssh
@@ -153,7 +155,7 @@ async def deploy(conn, args):
     login, rc = await run(
         conn,
         "curl -s -c /tmp/cq10_verify.jar -H 'Content-Type: application/json' "
-        "-d '{\"username\":\"admin\",\"password\":\"admin\"}' "
+        "-d " + shlex.quote(json.dumps({"username": "admin", "password": args.web_password})) + " "
         "'http://127.0.0.1/cgi-bin/api.lua?m=login'",
         quiet=True)
     ok &= check('"ok":true' in login, "API 登录", login.strip()[:120])
@@ -203,6 +205,7 @@ async def main():
     ap.add_argument("--host", default="192.168.1.1")
     ap.add_argument("--user", default="root")
     ap.add_argument("--password", default="admin")
+    ap.add_argument("--web-password", default="admin", help="WebUI admin 密码，用于部署后验证")
     ap.add_argument("--rollback", action="store_true")
     args = ap.parse_args()
 
