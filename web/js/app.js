@@ -693,8 +693,8 @@
         '<span class="text-secondary small ms-auto">' + escHtml(msg.datetime) + '</span></div>' +
         '<div class="sms-content">' + escHtml(msg.content) + '</div>' +
         '</div><div class="btn-list flex-nowrap">' +
-        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary" data-sms-read="' + msg.id + '">已读</button>') +
-        '<button class="btn btn-sm btn-outline-danger" data-sms-del="' + msg.id + '">删除</button>' +
+        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary" data-sms-read="' + msg.id + '" title="标为已读"><i class="ti ti-mail-opened"></i></button>') +
+        '<button class="btn btn-sm btn-outline-danger" data-sms-del="' + msg.id + '" title="删除"><i class="ti ti-trash"></i></button>' +
         '</div></div></div>';
     }).join('');
   }
