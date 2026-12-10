@@ -664,6 +664,8 @@
   /* ---------- 短信 ---------- */
 
   let smsData = null;
+  let smsPage = 1;
+  const SMS_PAGE_SIZE = 10;
 
   function escHtml(s) {
     return String(s === undefined || s === null ? '' : s)
@@ -681,12 +683,20 @@
     if (!smsData) return;
     const list = smsData.messages || [];
     $('sms-unread').textContent = (smsData.unread || 0) + ' 未读';
+    const total = list.length;
+    const pages = Math.max(1, Math.ceil(total / SMS_PAGE_SIZE));
+    if (smsPage > pages) smsPage = pages;
+    $('sms-page-info').textContent = '第 ' + smsPage + ' / ' + pages + ' 页 · 共 ' + total + ' 条';
+    $('sms-prev').disabled = smsPage <= 1;
+    $('sms-next').disabled = smsPage >= pages;
     if (!list.length) {
       $('sms-list').innerHTML = '<div class="p-4 text-center text-secondary">收件箱为空</div>';
       updateSmsBatch();
       return;
     }
-    $('sms-list').innerHTML = list.map(function (msg) {
+    const start = (smsPage - 1) * SMS_PAGE_SIZE;
+    const pageList = list.slice(start, start + SMS_PAGE_SIZE);
+    $('sms-list').innerHTML = pageList.map(function (msg) {
       const ids = (msg.ids && msg.ids.length ? msg.ids : [msg.id]).join(',');
       return '<div class="list-group-item">' +
         '<div class="sms-item">' +
@@ -718,17 +728,18 @@
 
   function updateSmsBatch() {
     const boxes = document.querySelectorAll('[data-sms-select]');
-    const n = smsSelectedIds().length;
+    const checked = document.querySelectorAll('[data-sms-select]:checked').length;
     const btn = $('sms-del-selected');
-    if (btn) btn.disabled = n === 0;
+    if (btn) btn.disabled = checked === 0;
     const all = $('sms-select-all');
-    if (all) all.checked = boxes.length > 0 && n === boxes.length;
+    if (all) all.checked = boxes.length > 0 && checked === boxes.length;
   }
 
   async function deleteSelectedSms() {
     const ids = smsSelectedIds();
     if (!ids.length) return;
-    const ok = await confirmDialog('批量删除', '将删除 ' + ids.length + ' 条短信，删除后不可恢复。', '删除');
+    const count = document.querySelectorAll('[data-sms-select]:checked').length || 1;
+    const ok = await confirmDialog('批量删除', '将删除 ' + count + ' 条短信，删除后不可恢复。', '删除');
     if (!ok) return;
     let failed = 0;
     for (let i = 0; i < ids.length; i++) {
@@ -736,7 +747,7 @@
     }
     await loadSms();
     if (failed) toast('有 ' + failed + ' 条删除失败', 'danger');
-    else toast('已删除 ' + ids.length + ' 条短信', 'dark');
+    else toast('已删除 ' + count + ' 条短信', 'dark');
   }
 
   let smsTimer = null;
@@ -1433,6 +1444,14 @@
     });
 
     $('sms-del-selected').addEventListener('click', deleteSelectedSms);
+
+    $('sms-prev').addEventListener('click', function () {
+      if (smsPage > 1) { smsPage--; renderSms(); }
+    });
+
+    $('sms-next').addEventListener('click', function () {
+      smsPage++; renderSms();
+    });
 
     $('sms-list').addEventListener('click', async function (ev) {
       const rd = ev.target.closest('[data-sms-read]');
