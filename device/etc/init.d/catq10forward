@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# Cat Q10 短信转发守护进程
+START=95
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /bin/sh -c 'while true; do /usr/bin/lua /usr/lib/catq10/forward.lua; sleep 30; done'
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}
+
+stop_service() {
+	:
+}

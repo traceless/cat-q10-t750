@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# Cat Q10: 开机启用 VoLTE + IMS SMS，保证 5G SA 下短信可用
+START=95
+STOP=10
+
+start() {
+	( sleep 12; cricli ims_set_config 1 1 >/dev/null 2>&1 ) &
+}
+
+stop() {
+	:
+}

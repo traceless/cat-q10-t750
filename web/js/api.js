@@ -113,6 +113,46 @@
       return request('sms_delete', { method: 'POST', body: { id: id } });
     },
 
+    smsc: function () {
+      return request('smsc');
+    },
+
+    smscSet: function (address, expected) {
+      return request('smsc_set', { method: 'POST', body: { address: address, expected: expected, confirm: true } });
+    },
+
+    ussd: function (code) {
+      return request('ussd', { method: 'POST', body: { code: code, confirm: true } });
+    },
+
+    qos: function () {
+      return request('qos');
+    },
+
+    traffic: function () {
+      return request('traffic');
+    },
+
+    trafficSet: function (payload) {
+      return request('traffic_set', { method: 'POST', body: payload });
+    },
+
+    trafficReset: function () {
+      return request('traffic_reset', { method: 'POST', body: { confirm: true } });
+    },
+
+    forward: function () {
+      return request('forward');
+    },
+
+    forwardSet: function (config) {
+      return request('forward_set', { method: 'POST', body: { config: config } });
+    },
+
+    forwardTest: function () {
+      return request('forward_test', { method: 'POST', body: {} });
+    },
+
     system: function () {
       return request('system');
     },
@@ -139,6 +179,10 @@
 
     speedStatus: function () {
       return request('speed_status');
+    },
+
+    speedLatency: function (node) {
+      return request('speed_latency', { method: 'POST', body: { node: node } });
     },
 
     confirmLock: function (id) {

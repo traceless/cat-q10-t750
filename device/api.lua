@@ -713,6 +713,167 @@ end
 
 -- ---------------------------------------------------------------- 短信
 
+local AT_LOCK = "/var/lock/dlink-cellular.t750"
+local ok_nixio, nixio = pcall(require, "nixio")
+
+local function at_now()
+	if nixio and nixio.gettimeofday then
+		local t = nixio.gettimeofday()
+		if type(t) == "table" then return t.sec + t.usec / 1000000 end
+		return t
+	end
+	return os.time()
+end
+
+local function at_sleep(sec)
+	if nixio and nixio.nanosleep then
+		local s = math.floor(sec)
+		local ns = math.floor((sec - s) * 1000000000)
+		nixio.nanosleep(s, ns)
+	else
+		os.execute("sleep " .. tostring(sec))
+	end
+end
+
+local function at_lock(timeout_ms)
+	local deadline = at_now() + (timeout_ms or 5000) / 1000
+	local tries = 0
+	repeat
+		local r = os.execute("mkdir " .. AT_LOCK .. " 2>/dev/null")
+		if r == 0 or r == true then return true end
+		tries = tries + 1
+		if tries % 40 == 0 then
+			local p = io.popen("stat -c %Y " .. AT_LOCK .. " 2>/dev/null")
+			local mt = p and tonumber(p:read("*l") or "") or nil
+			if p then p:close() end
+			if mt and os.time() - mt > 45 then
+				os.execute("rmdir " .. AT_LOCK .. " 2>/dev/null")
+			end
+		end
+		at_sleep(0.05)
+	until at_now() >= deadline
+	return false
+end
+
+local function at_unlock()
+	os.execute("rmdir " .. AT_LOCK .. " 2>/dev/null")
+end
+
+local function at_open()
+	if not ok_nixio then return nil end
+	local s = nixio.socket("inet", "stream")
+	if not s then return nil end
+	s:setblocking(true)
+	local okc = s:connect("127.0.0.1", 17171)
+	s:setblocking(false)
+	if not okc then s:close() return nil end
+	return s
+end
+
+local function at_pump(s, timeout_ms)
+	local buf, start, last = "", at_now(), at_now()
+	while at_now() - start < (timeout_ms or 2000) / 1000 do
+		local d = s:recv(8192)
+		if d and #d > 0 then
+			buf = buf .. d
+			last = at_now()
+			local tail = buf:sub(-24)
+			if tail:find("OK\r\n", 1, true) or tail:find("ERROR", 1, true)
+				or tail:find(">", 1, true) then break end
+		else
+			if buf ~= "" and (at_now() - last) > 0.25 then break end
+			at_sleep(0.01)
+		end
+	end
+	return buf
+end
+
+local function at_cmd(s, cmd, timeout_ms)
+	s:send(cmd .. "\r")
+	return at_pump(s, timeout_ms or 2000)
+end
+
+local function to_ucs2_hex(str)
+	local out, i, len = {}, 1, #str
+	while i <= len do
+		local c = str:byte(i)
+		local cp, n
+		if c < 0x80 then cp, n = c, 1
+		elseif c < 0xE0 then cp, n = (c % 0x20) * 0x40 + ((str:byte(i + 1) or 0) % 0x40), 2
+		elseif c < 0xF0 then
+			cp, n = (c % 0x10) * 0x1000 + ((str:byte(i + 1) or 0) % 0x40) * 0x40
+				+ ((str:byte(i + 2) or 0) % 0x40), 3
+		else cp, n = 0xFFFD, 4 end
+		if cp > 0xFFFF then cp = 0xFFFD end
+		out[#out + 1] = string.format("%04X", cp)
+		i = i + n
+	end
+	return table.concat(out)
+end
+
+local function is_ascii(str)
+	return not str:find("[\128-\255]")
+end
+
+local function ucs2_hex_utf8(hex)
+	local out = {}
+	for i = 1, #hex - 3, 4 do
+		local cp = tonumber(hex:sub(i, i + 3), 16)
+		if cp then
+			if cp < 0x80 then
+				out[#out + 1] = string.char(cp)
+			elseif cp < 0x800 then
+				out[#out + 1] = string.char(0xC0 + math.floor(cp / 0x40), 0x80 + cp % 0x40)
+			else
+				out[#out + 1] = string.char(0xE0 + math.floor(cp / 0x1000),
+					0x80 + math.floor(cp / 0x40) % 0x40, 0x80 + cp % 0x40)
+			end
+		end
+	end
+	return table.concat(out)
+end
+
+-- 通过 AT 通道发送短信；返回 ok, 错误文本
+local function at_send_sms(number, text)
+	if not at_lock(10000) then return false, "AT 通道忙" end
+	local s = at_open()
+	if not s then at_unlock() return false, "AT 通道不可用" end
+	at_pump(s, 150)
+	local stale = at_pump(s, 300)
+	if stale:find(">", 1, true) then
+		s:send(string.char(27))
+		at_pump(s, 800)
+	end
+	local body, num_field
+	if is_ascii(text) then
+		at_cmd(s, 'AT+CSCS="GSM"', 1500)
+		body, num_field = text, number
+	else
+		at_cmd(s, 'AT+CSCS="UCS2"', 1500)
+		body, num_field = to_ucs2_hex(text), number
+	end
+	at_cmd(s, "AT+CMGF=1", 3000)
+	at_cmd(s, "AT+CSMP=17,167,0," .. (is_ascii(text) and "0" or "8"), 3000)
+	local prompt = at_cmd(s, 'AT+CMGS="' .. num_field .. '"', 6000)
+	local resp = prompt
+	if prompt:find(">", 1, true) then
+		s:send(body .. string.char(26) .. "\r")
+		resp = at_pump(s, 30000)
+		if not resp:find("OK", 1, true) and not resp:find("ERROR", 1, true) then
+			resp = resp .. at_pump(s, 15000)
+		end
+		if not resp:find("OK", 1, true) and resp:find(">", 1, true) then
+			s:send(string.char(27))
+			at_pump(s, 800)
+		end
+	end
+	s:close()
+	at_unlock()
+	if resp:find("ERROR", 1, true) then return false, "modem 返回 ERROR" end
+	if resp:find("OK", 1, true) or resp:find("+CMGS", 1, true) then return true end
+	return false, "未收到发送回执"
+end
+
 local SMS_DB = "/data/misc/smsDB.db"
 
 local function sqlite(sql)
@@ -727,7 +888,6 @@ local SMS_ERR = {
 }
 
 if m == "sms" then
-	sh("/sbin/sms_handler")
 	local raw = sh("sqlite3 -separator '|~|' " .. shq(SMS_DB) .. " " ..
 		shq("select ID,PHONE,DATETIME,READ,replace(replace(CONTENT,char(10),' '),char(13),' ') from sms order by ID desc limit 100;"))
 	local list, unread = {}, 0
@@ -742,7 +902,17 @@ if m == "sms" then
 			}
 		end
 	end
-	out({ ok = true, messages = list, unread = unread })
+		-- AT fallback
+		if #list == 0 then
+			local ml = cricli("get_msg_list")
+			for line in ml:gmatch("[^\r\n]+") do
+				local idx, dt, phone, content = line:match("^%s*(%d+)%s+(%d%d%d%d/%d%d/%d%d %d%d:%d%d)%s+(%S+)%s+(.*)$")
+				if idx then
+					list[#list + 1] = { id = "at" .. idx, phone = phone, datetime = dt, read = true, content = content }
+				end
+			end
+		end
+		out({ ok = true, messages = list, unread = unread })
 	return
 end
 
@@ -760,31 +930,310 @@ if m == "sms_send" then
 		return
 	end
 
+	local at_ok, at_err = at_send_sms(number, text)
+	if at_ok then
+		audit("sms.send", number .. " via at")
+		out({ ok = true, message = "短信已通过 AT 通道提交发送" })
+		return
+	end
+
 	local res = cricli("send_sms " .. shq(number) .. " " .. shq(text))
 	local err = tonumber(res:match("error:%s*(%d+)"))
 	if err ~= 0 then
-		audit("sms.send_fail", number .. " error=" .. tostring(err))
-		fail("短信发送失败：" .. (SMS_ERR[err] or ("modem error " .. tostring(err))), 500)
+		audit("sms.send_fail", number .. " at=" .. tostring(at_err) .. " error=" .. tostring(err))
+		fail("短信发送失败：AT " .. tostring(at_err) .. "；厂商接口 " ..
+			(SMS_ERR[err] or ("error " .. tostring(err))), 500)
 		return
 	end
-	audit("sms.send", number)
+	audit("sms.send", number .. " via cricli")
 	out({ ok = true, message = "短信已提交发送" })
 	return
 end
 
 if m == "sms_read" then
-	local id = tonumber(req_body.id)
-	if not id then fail("id 无效", 400) return end
-	sqlite("update sms set READ=1 where ID=" .. id .. ";")
+	local id = tostring(req_body.id or "")
+	if id:match("^at%d+$") then out({ ok = true }) return end
+	local nid = tonumber(id)
+	if not nid then fail("id 无效", 400) return end
+	sqlite("update sms set READ=1 where ID=" .. nid .. ";")
 	out({ ok = true })
 	return
 end
 
 if m == "sms_delete" then
-	local id = tonumber(req_body.id)
-	if not id then fail("id 无效", 400) return end
-	sqlite("delete from sms where ID=" .. id .. ";")
+	local id = tostring(req_body.id or "")
+	local at_idx = id:match("^at(%d+)$")
+	if at_idx then
+		local res = cricli("del_sms " .. (tonumber(at_idx) - 1))
+		local err = tonumber(res:match("error:%s*(%d+)"))
+		if err ~= 0 then fail("删除 SIM 短信失败", 500) return end
+		out({ ok = true })
+		return
+	end
+	local nid = tonumber(id)
+	if not nid then fail("id 无效", 400) return end
+	sqlite("delete from sms where ID=" .. nid .. ";")
 	out({ ok = true })
+	return
+end
+
+-- ---------------------------------------------------------------- SMSC / USSD
+
+if m == "smsc" then
+	if not at_lock(3000) then fail("AT 通道忙", 503) return end
+	local s = at_open()
+	if not s then at_unlock() fail("AT 通道不可用", 500) return end
+	at_pump(s, 150)
+	local r = at_cmd(s, "AT+CSCA?", 3000)
+	s:close()
+	at_unlock()
+	local addr = r:match('CSCA:%s*"([^"]*)"')
+	if not addr then fail("读取短信中心失败", 500) return end
+	out({ ok = true, address = addr })
+	return
+end
+
+if m == "smsc_set" then
+	local b = req_body
+	if b.confirm ~= true then fail("修改短信中心需要二次确认", 400) return end
+	local addr = trim(tostring(b.address or ""))
+	local digits = addr:sub(1, 1) == "+" and addr:sub(2) or addr
+	if not digits:match("^%d+$") or #digits < 3 or #digits > 20 then
+		fail("短信中心号码格式不正确", 400) return
+	end
+	if not at_lock(5000) then fail("AT 通道忙", 503) return end
+	local s = at_open()
+	if not s then at_unlock() fail("AT 通道不可用", 500) return end
+	at_pump(s, 150)
+	local before = at_cmd(s, "AT+CSCA?", 3000)
+	local current = before:match('CSCA:%s*"([^"]*)"')
+	if not current then
+		s:close() at_unlock() fail("读取当前短信中心失败", 500) return
+	end
+	local expected = trim(tostring(b.expected or ""))
+	if expected ~= "" and expected ~= current then
+		s:close() at_unlock() fail("短信中心已被其他操作修改，请刷新后重试", 409) return
+	end
+	if current == addr then
+		s:close() at_unlock() out({ ok = true, address = current }) return
+	end
+	local tosca = addr:sub(1, 1) == "+" and 145 or 129
+	local resp = at_cmd(s, string.format('AT+CSCA="%s",%d', addr, tosca), 4000)
+	local after = at_cmd(s, "AT+CSCA?", 3000)
+	local got = after:match('CSCA:%s*"([^"]*)"')
+	s:close()
+	at_unlock()
+	if resp:find("ERROR", 1, true) then fail("写入短信中心失败", 500) return end
+	if got ~= addr then fail("短信中心写入后校验不一致", 500) return end
+	audit("sms.smsc", current .. " -> " .. addr)
+	out({ ok = true, address = got })
+	return
+end
+
+local function gsm7_pack(text)
+	local octets, acc, bits = {}, 0, 0
+	for i = 1, #text do
+		acc = acc + (text:byte(i) % 128) * 2 ^ bits
+		bits = bits + 7
+		if bits >= 8 then
+			octets[#octets + 1] = string.format("%02X", acc % 256)
+			acc = math.floor(acc / 256)
+			bits = bits - 8
+		end
+	end
+	if bits > 0 then octets[#octets + 1] = string.format("%02X", acc % 256) end
+	return table.concat(octets)
+end
+
+local function gsm7_unpack(hex)
+	if not hex:match("^[0-9A-Fa-f]+$") or #hex % 2 ~= 0 then return hex end
+	local out, acc, bits = {}, 0, 0
+	for i = 1, #hex, 2 do
+		acc = acc + tonumber(hex:sub(i, i + 1), 16) * 2 ^ bits
+		bits = bits + 8
+		while bits >= 7 do
+			out[#out + 1] = string.char(acc % 128)
+			acc = math.floor(acc / 128)
+			bits = bits - 7
+		end
+	end
+	return table.concat(out)
+end
+
+if m == "ussd" then
+	local b = req_body
+	if b.confirm ~= true then fail("USSD 操作需要二次确认", 400) return end
+	local code = tostring(b.code or "")
+	if not code:match("^[%d%*#]+$") or #code > 32 then fail("USSD 代码格式不正确", 400) return end
+	if not at_lock(8000) then fail("AT 通道忙", 503) return end
+	local s = at_open()
+	if not s then at_unlock() fail("AT 通道不可用", 500) return end
+	at_pump(s, 150)
+	at_cmd(s, 'AT+CSCS="GSM"', 1500)
+	s:send(string.format('AT+CUSD=1,"%s",15\r', gsm7_pack(code)))
+	local outbuf, start = "", at_now()
+	while at_now() - start < 15 do
+		local d = s:recv(8192)
+		if d and #d > 0 then
+			outbuf = outbuf .. d
+			if outbuf:find("ERROR", 1, true) or outbuf:match("%+CUSD:[^\r\n]*\r\n") then break end
+		else
+			at_sleep(0.01)
+		end
+	end
+	local status, text, dcs = outbuf:match('CUSD:%s*(%d+)%s*,%s*"([^"]*)"%s*,%s*(%d+)')
+	if not status then status = outbuf:match("CUSD:%s*(%d+)") end
+	if not status and not outbuf:find("ERROR", 1, true) then
+		s:send("AT+CUSD=2\r")
+		at_pump(s, 2500)
+	end
+	s:close()
+	at_unlock()
+	if not status then
+		fail(outbuf:find("ERROR", 1, true) and "USSD 提交失败" or "USSD 无网络响应", 500)
+		return
+	end
+	if text and tonumber(dcs) == 15 then
+		text = gsm7_unpack(text)
+	elseif text and text:match("^[0-9A-Fa-f]+$") and #text % 4 == 0 then
+		text = ucs2_hex_utf8(text)
+	end
+	audit("sms.ussd", code .. " status=" .. tostring(status))
+	out({ ok = true, status = tonumber(status), reply = text or "" })
+	return
+end
+
+-- ---------------------------------------------------------------- QoS / PDP
+
+if m == "qos" then
+	local raw = sh("atcli " .. shq("AT+CGCONTRDP"))
+	local sessions = {}
+	for line in raw:gmatch("[^\r\n]+") do
+		if line:find("+CGCONTRDP:", 1, true) then
+			local fields = {}
+			local payload = line:gsub("^%+CGCONTRDP:%s*", "") .. ","
+			for v in payload:gmatch("(.-),") do
+				fields[#fields + 1] = trim(v):gsub('^"', ""):gsub('"$', "")
+			end
+			if #fields >= 3 then
+				sessions[#sessions + 1] = {
+					cid = tonumber(fields[1]) or fields[1],
+					bearer = tonumber(fields[2]) or fields[2],
+					apn = fields[3] or "",
+					ip = fields[4] or "",
+					subnet = fields[5] or "",
+					gateway = fields[6] or "",
+					dns1 = fields[7] or "",
+					dns2 = fields[8] or ""
+				}
+			end
+		end
+	end
+	local profiles = {}
+	local praw = sh("atcli " .. shq("AT+CGDCONT?"))
+	for line in praw:gmatch("[^\r\n]+") do
+		local cid, ptype, apn = line:match('%+CGDCONT:%s*(%d+),"([^"]*)","([^"]*)"')
+		if cid then
+			profiles[#profiles + 1] = { cid = tonumber(cid), type = ptype, apn = apn }
+		end
+	end
+	out({ ok = true, sessions = sessions, profiles = profiles, raw = (raw:sub(1, 2000)) })
+	return
+end
+
+-- ---------------------------------------------------------------- 短信转发
+
+local FWD_CFG = "/data/catq10/forward.json"
+local FWD_STATE = "/data/catq10/forward_state.json"
+local FWD_LOG = "/data/catq10/forward.log"
+
+if m == "forward" then
+	local cfg = jsonc.parse(rf(FWD_CFG))
+	if type(cfg) ~= "table" then cfg = {} end
+	local st = jsonc.parse(rf(FWD_STATE))
+	if type(st) ~= "table" then st = {} end
+	local lines = {}
+	for line in sh("tail -n 10 " .. FWD_LOG .. " 2>/dev/null"):gmatch("[^\r\n]+") do
+		lines[#lines + 1] = line
+	end
+	out({ ok = true, config = cfg, state = st, log = lines })
+	return
+end
+
+if m == "forward_set" then
+	local cfg = req_body.config
+	if type(cfg) ~= "table" then fail("配置格式错误", 400) return end
+
+	local function str(v, max)
+		if type(v) ~= "string" then return "" end
+		v = trim(v)
+		if #v > (max or 500) then return nil end
+		return v
+	end
+	local function is_url(v)
+		return v ~= nil and v:match("^https?://%S+$") ~= nil
+	end
+
+	local clean = { enabled = cfg.enabled and true or false }
+	for _, name in ipairs({ "dingtalk", "feishu" }) do
+		local ch = cfg[name]
+		if type(ch) ~= "table" then ch = {} end
+		local url = str(ch.url, 500)
+		local secret = str(ch.secret, 200)
+		if not url or not secret then fail("Webhook 或密钥过长", 400) return end
+		clean[name] = { enabled = ch.enabled and true or false, url = url, secret = secret }
+		if clean[name].enabled and not is_url(url) then
+			fail(name .. " 需要填写 http(s) Webhook 地址", 400) return
+		end
+	end
+
+	local em = cfg.email
+	if type(em) ~= "table" then em = {} end
+	local host = str(em.host, 200)
+	local from = str(em.from, 200)
+	local to = str(em.to, 500)
+	local user = str(em.user, 200)
+	local pass = str(em.pass, 200)
+	if not host or not from or not to or not user or not pass then
+		fail("邮件配置过长", 400) return
+	end
+	local port = tonumber(em.port) or 465
+	if port < 1 or port > 65535 then fail("SMTP 端口无效", 400) return end
+	local tls = em.tls
+	if tls ~= "ssl" and tls ~= "starttls" and tls ~= "none" then tls = "ssl" end
+	clean.email = {
+		enabled = em.enabled and true or false, host = host, port = port,
+		tls = tls, user = user, pass = pass, from = from, to = to
+	}
+	if clean.email.enabled and (host == "" or from == "" or to == "") then
+		fail("邮件渠道需要填写 SMTP 主机、发件人和收件人", 400) return
+	end
+
+	local f = io.open(FWD_CFG, "w")
+	if not f then fail("保存转发配置失败", 500) return end
+	f:write(jsonc.stringify(clean))
+	f:close()
+	os.execute("chmod 600 " .. FWD_CFG)
+
+	local chans = {}
+	for _, name in ipairs({ "dingtalk", "feishu", "email" }) do
+		if clean[name].enabled then chans[#chans + 1] = name end
+	end
+	audit("forward.set", (clean.enabled and "on" or "off") ..
+		" channels=" .. table.concat(chans, ","))
+	out({ ok = true, message = "转发配置已保存" })
+	return
+end
+
+if m == "forward_test" then
+	local raw = sh("lua /usr/lib/catq10/forward.lua --test")
+	local res = jsonc.parse(raw)
+	if type(res) ~= "table" then
+		fail("测试失败：" .. raw:sub(1, 200), 500)
+		return
+	end
+	audit("forward.test", res.ok and "ok" or (res.error or "failed"))
+	out(res)
 	return
 end
 
@@ -893,11 +1342,84 @@ if m == "reboot" then
 	return
 end
 
+-- ---------------------------------------------------------------- 流量统计
+
+local ok_traffic, traffic = pcall(require, "catq10.traffic")
+
+if m == "traffic" then
+	if not ok_traffic then fail("流量模块不可用", 500) return end
+	local cfg = traffic.config()
+	local st
+	if traffic.lock(3000) then
+		st = traffic.load_state()
+		traffic.sample(cfg, st)
+		traffic.evaluate(cfg, st)
+		traffic.save_state(st)
+		traffic.unlock()
+	else
+		st = traffic.load_state()
+	end
+	out(traffic.usage(cfg, st))
+	return
+end
+
+if m == "traffic_set" then
+	if not ok_traffic then fail("流量模块不可用", 500) return end
+	local b = req_body
+	local cfg = traffic.config()
+	cfg.enabled = b.enabled and true or false
+	if b.quota_mb ~= nil then
+		local q = tonumber(b.quota_mb)
+		if not q or q < 0 or q > 1048576 then fail("套餐额度无效", 400) return end
+		cfg.quota_mb = math.floor(q)
+	end
+	if b.billing_day ~= nil then
+		local d = tonumber(b.billing_day)
+		if not d or d < 1 or d > 28 then fail("账单日需为 1-28", 400) return end
+		cfg.billing_day = math.floor(d)
+	end
+	if b.sample ~= nil then
+		local s = tonumber(b.sample)
+		if not s or s < 10 or s > 600 then fail("采样间隔需为 10-600 秒", 400) return end
+		cfg.sample = math.floor(s)
+	end
+	cfg.cutoff = b.cutoff and true or false
+	if cfg.enabled and cfg.cutoff and cfg.quota_mb > 0 and b.confirm ~= true then
+		fail("启用超限断网需要二次确认", 400)
+		return
+	end
+	traffic.save_config(cfg)
+	audit("traffic.set", string.format("enabled=%s quota=%dMB billing=%d cutoff=%s",
+		tostring(cfg.enabled), cfg.quota_mb, cfg.billing_day, tostring(cfg.cutoff)))
+	out({ ok = true, config = cfg })
+	return
+end
+
+if m == "traffic_reset" then
+	if not ok_traffic then fail("流量模块不可用", 500) return end
+	if req_body.confirm ~= true then fail("重置流量统计需要二次确认", 400) return end
+	local st = traffic.reset()
+	audit("traffic.reset", "reset counters")
+	out({ ok = true, state = st })
+	return
+end
+
 -- ---------------------------------------------------------------- 测速
 
 local SPEED_JSON = "/tmp/cq10_speed.json"
 local SPEED_DONE = "/tmp/cq10_speed.done"
 local SPEED_META = "/tmp/cq10_speed.meta"
+
+local SPEED_NODES = {
+	tuna = { name = "清华镜像", host = "mirrors.tuna.tsinghua.edu.cn",
+		url = "https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ls-lR.gz" },
+	ustc = { name = "中科大镜像", host = "mirrors.ustc.edu.cn",
+		url = "https://mirrors.ustc.edu.cn/ubuntu/ls-lR.gz" },
+	aliyun = { name = "阿里云镜像", host = "mirrors.aliyun.com",
+		url = "https://mirrors.aliyun.com/ubuntu/ls-lR.gz" },
+	huawei = { name = "华为云镜像", host = "mirrors.huaweicloud.com",
+		url = "https://mirrors.huaweicloud.com/ubuntu/ls-lR.gz" }
+}
 
 local function speed_running()
 	local a = io.open(SPEED_META, "r")
@@ -916,6 +1438,9 @@ if m == "speed_start" then
 	local port = tonumber(body.port) or 5201
 	local dur = tonumber(body.duration) or 5
 	local dir = (body.direction == "up") and "up" or "down"
+	local node = tostring(body.node or "tuna")
+	local node_info = SPEED_NODES[node] or SPEED_NODES.tuna
+	node = SPEED_NODES[node] and node or "tuna"
 
 	if dur < 3 or dur > 15 then fail("时长不合法", 400) return end
 	if mode == "iperf" then
@@ -925,7 +1450,7 @@ if m == "speed_start" then
 		end
 		if port < 1 or port > 65535 then fail("端口不合法", 400) return end
 	else
-		host = ""
+		host = (dir == "up") and "speed.cloudflare.com" or node_info.host
 		port = 0
 	end
 
@@ -933,7 +1458,7 @@ if m == "speed_start" then
 	os.remove(SPEED_DONE)
 	local f = io.open(SPEED_META, "w")
 	if f then
-		f:write(host .. "\t" .. port .. "\t" .. dir .. "\t" .. dur .. "\t" .. os.time() .. "\t" .. mode)
+		f:write(host .. "\t" .. port .. "\t" .. dir .. "\t" .. dur .. "\t" .. os.time() .. "\t" .. mode .. "\t" .. node)
 		f:close()
 	end
 
@@ -946,7 +1471,7 @@ if m == "speed_start" then
 				" 2>&1; rm -f /tmp/cq10_speed.up"
 		else
 			script = "curl -s -o /dev/null -w '%{speed_download} %{size_download} %{time_total}' --max-time " .. (dur + 5) ..
-				" 'https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ls-lR.gz' >" .. SPEED_JSON .. " 2>&1"
+				" " .. shq(node_info.url) .. " >" .. SPEED_JSON .. " 2>&1"
 		end
 		script = script .. "; touch " .. SPEED_DONE
 		os.execute("( " .. script .. " ) >/dev/null 2>&1 &")
@@ -960,23 +1485,52 @@ if m == "speed_start" then
 		os.execute("( " .. script .. " ) >/dev/null 2>&1 &")
 	end
 
-	out({ ok = true, running = true, mode = mode, host = host, port = port, direction = dir })
+	out({ ok = true, running = true, mode = mode, host = host, port = port, direction = dir, node = node })
+	return
+end
+
+if m == "speed_latency" then
+	local node = tostring(req_body.node or "tuna")
+	local info = SPEED_NODES[node]
+	if not info then fail("测速节点不存在", 400) return end
+	local raw = sh("ping -c 8 -W 1 " .. shq(info.host))
+	local times, lost = {}, nil
+	for t in raw:gmatch("time=([%d%.]+)%s*ms") do times[#times + 1] = tonumber(t) end
+	lost = tonumber(raw:match("(%d+)%% packet loss"))
+	if #times == 0 then
+		out({ ok = false, host = info.host, name = info.name, error = "Ping 无响应", loss = lost or 100 })
+		return
+	end
+	local sum, mn, mx = 0, times[1], times[1]
+	local jitter, prev = 0, nil
+	for _, t in ipairs(times) do
+		sum = sum + t
+		if t < mn then mn = t end
+		if t > mx then mx = t end
+		if prev then jitter = jitter + math.abs(t - prev) end
+		prev = t
+	end
+	out({
+		ok = true, host = info.host, name = info.name,
+		avg = sum / #times, min = mn, max = mx,
+		jitter = jitter / math.max(1, #times - 1),
+		loss = lost or 0, samples = #times
+	})
 	return
 end
 
 if m == "speed_status" then
 	local running = speed_running()
 	local meta = rf(SPEED_META)
-	local host, port, dir, dur, started, mode =
-		meta:match("([^\t]*)\t(%d+)\t(%w+)\t(%d+)\t(%d+)\t?(%w*)")
+	local host, port, dir, dur, started, mode, node =
+		meta:match("([^\t]*)\t(%d+)\t(%w+)\t(%d+)\t(%d+)\t(%w*)\t?(%w*)")
 	mode = mode or "iperf"
 	local result = {
 		ok = true, running = running, mode = mode,
-		host = (mode == "http")
-			and ((dir == "up") and "speed.cloudflare.com" or "mirrors.tuna.tsinghua.edu.cn")
-			or host,
+		host = host,
 		port = tonumber(port), direction = dir,
-		duration = tonumber(dur), started = tonumber(started)
+		duration = tonumber(dur), started = tonumber(started),
+		node = (node ~= "" and node) or "tuna"
 	}
 
 	if not running and rf(SPEED_JSON) ~= "" then

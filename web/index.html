@@ -84,6 +84,12 @@
               </a>
             </li>
             <li class="nav-item">
+              <a class="nav-link" href="#/traffic" data-nav="traffic">
+                <span class="nav-link-icon"><i class="ti ti-chart-bar"></i></span>
+                <span class="nav-link-title">流量</span>
+              </a>
+            </li>
+            <li class="nav-item">
               <a class="nav-link" href="#/speed" data-nav="speed">
                 <span class="nav-link-icon"><i class="ti ti-rocket"></i></span>
                 <span class="nav-link-title">测速</span>
@@ -506,6 +512,170 @@
                   </div>
                 </div>
               </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header"><h3 class="card-title">短信中心 / USSD</h3></div>
+                  <div class="card-body">
+                    <div class="row">
+                      <div class="col-md-6">
+                        <label class="form-label">短信中心号码（SMSC）</label>
+                        <div class="input-group mb-2">
+                          <input class="form-control" id="smsc-address" placeholder="+8613800xxxxxx" autocomplete="off">
+                          <button class="btn btn-outline-secondary" id="smsc-save">保存</button>
+                        </div>
+                        <div class="text-secondary small" id="smsc-status">读取中…</div>
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">USSD 代码</label>
+                        <div class="input-group mb-2">
+                          <input class="form-control" id="ussd-code" placeholder="例如 *100#" autocomplete="off">
+                          <button class="btn btn-outline-primary" id="ussd-send">发送</button>
+                        </div>
+                        <pre class="cq-log mb-0" id="ussd-reply" style="min-height:44px">尚未查询</pre>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">短信转发</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary" id="fwd-test">测试发送</button>
+                      <button class="btn btn-sm btn-primary ms-2" id="fwd-save">保存</button>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <label class="form-check form-switch mb-3">
+                      <input class="form-check-input" type="checkbox" id="fwd-enabled">
+                      <span class="form-check-label">启用新短信自动转发</span>
+                    </label>
+                    <div class="row">
+                      <div class="col-md-4">
+                        <div class="mb-2 fw-bold">钉钉</div>
+                        <label class="form-check form-switch mb-2">
+                          <input class="form-check-input" type="checkbox" id="fwd-ding-enable">
+                          <span class="form-check-label">启用</span>
+                        </label>
+                        <div class="mb-2">
+                          <input class="form-control form-control-sm" id="fwd-ding-url" placeholder="Webhook 地址">
+                        </div>
+                        <div class="mb-3">
+                          <input class="form-control form-control-sm" id="fwd-ding-secret" placeholder="加签密钥（可选）">
+                        </div>
+                      </div>
+                      <div class="col-md-4">
+                        <div class="mb-2 fw-bold">飞书</div>
+                        <label class="form-check form-switch mb-2">
+                          <input class="form-check-input" type="checkbox" id="fwd-fei-enable">
+                          <span class="form-check-label">启用</span>
+                        </label>
+                        <div class="mb-2">
+                          <input class="form-control form-control-sm" id="fwd-fei-url" placeholder="Webhook 地址">
+                        </div>
+                        <div class="mb-3">
+                          <input class="form-control form-control-sm" id="fwd-fei-secret" placeholder="签名密钥（可选）">
+                        </div>
+                      </div>
+                      <div class="col-md-4">
+                        <div class="mb-2 fw-bold">邮件</div>
+                        <label class="form-check form-switch mb-2">
+                          <input class="form-check-input" type="checkbox" id="fwd-mail-enable">
+                          <span class="form-check-label">启用</span>
+                        </label>
+                        <div class="row g-2 mb-2">
+                          <div class="col-8">
+                            <input class="form-control form-control-sm" id="fwd-mail-host" placeholder="SMTP 主机">
+                          </div>
+                          <div class="col-4">
+                            <input class="form-control form-control-sm" id="fwd-mail-port" placeholder="端口" value="465">
+                          </div>
+                        </div>
+                        <div class="mb-2">
+                          <select class="form-select form-select-sm" id="fwd-mail-tls">
+                            <option value="ssl">SSL（465）</option>
+                            <option value="starttls">STARTTLS（587）</option>
+                            <option value="none">不加密（25）</option>
+                          </select>
+                        </div>
+                        <div class="mb-2">
+                          <input class="form-control form-control-sm" id="fwd-mail-user" placeholder="用户名">
+                        </div>
+                        <div class="mb-2">
+                          <input type="password" class="form-control form-control-sm" id="fwd-mail-pass" placeholder="密码 / 授权码">
+                        </div>
+                        <div class="mb-2">
+                          <input class="form-control form-control-sm" id="fwd-mail-from" placeholder="发件人地址">
+                        </div>
+                        <div class="mb-2">
+                          <input class="form-control form-control-sm" id="fwd-mail-to" placeholder="收件人，多个用逗号分隔">
+                        </div>
+                      </div>
+                    </div>
+                    <div class="text-secondary small mt-2" id="fwd-status">尚未读取转发状态</div>
+                    <div class="text-secondary small mt-1">仅转发保存配置后收到的新短信；历史短信不会补发。邮件密码保存在设备本地。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="view-traffic" class="d-none">
+            <div class="row row-cards">
+              <div class="col-lg-4">
+                <div class="card">
+                  <div class="card-body">
+                    <div class="text-secondary small">本月已用</div>
+                    <div class="display-5 fw-bold" id="traffic-month">-</div>
+                    <div class="progress progress-sm mb-3">
+                      <div class="progress-bar" id="traffic-bar" style="width:0%"></div>
+                    </div>
+                    <div class="cq-kv"><span>今日已用</span><b id="traffic-day">-</b></div>
+                    <div class="cq-kv"><span>累计统计</span><b id="traffic-total">-</b></div>
+                    <div class="cq-kv"><span>统计接口</span><b id="traffic-iface">-</b></div>
+                    <div class="text-secondary small mt-2" id="traffic-status">读取中…</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-lg-8">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">套餐与限额</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-danger" id="traffic-reset">重置统计</button>
+                      <button class="btn btn-sm btn-primary ms-2" id="traffic-save">保存</button>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <label class="form-check form-switch mb-3">
+                      <input class="form-check-input" type="checkbox" id="traffic-enabled">
+                      <span class="form-check-label">启用月度限额</span>
+                    </label>
+                    <div class="row g-3">
+                      <div class="col-md-6">
+                        <label class="form-label">套餐额度（GB，0 表示不限）</label>
+                        <input class="form-control" id="traffic-quota" type="number" min="0" step="0.1">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">账单日（1-28）</label>
+                        <input class="form-control" id="traffic-billing" type="number" min="1" max="28">
+                      </div>
+                      <div class="col-md-6">
+                        <label class="form-label">采样间隔（秒）</label>
+                        <input class="form-control" id="traffic-sample" type="number" min="10" max="600">
+                      </div>
+                      <div class="col-md-6 d-flex align-items-end">
+                        <label class="form-check form-switch mb-2">
+                          <input class="form-check-input" type="checkbox" id="traffic-cutoff">
+                          <span class="form-check-label">超限后阻断 LAN 上网</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="text-secondary small mt-2">超限断网只阻断 LAN 到蜂窝 WAN 的转发，管理页面、短信和内网不受影响。建议保持开启二次确认。</div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -520,6 +690,15 @@
                       <select class="form-select" id="speed-mode">
                         <option value="http">HTTP（清华镜像 / Cloudflare）</option>
                         <option value="iperf">iperf3 服务器</option>
+                      </select>
+                    </div>
+                    <div class="mb-3" id="speed-http">
+                      <label class="form-label">下载节点</label>
+                      <select class="form-select" id="speed-node">
+                        <option value="tuna">清华镜像</option>
+                        <option value="ustc">中科大镜像</option>
+                        <option value="aliyun">阿里云镜像</option>
+                        <option value="huawei">华为云镜像</option>
                       </select>
                     </div>
                     <div id="speed-iperf" class="d-none">
@@ -563,7 +742,9 @@
                       </div>
                     </div>
                     <button class="btn btn-primary w-100" id="speed-start">开始测速</button>
-                    <div class="text-secondary small mt-2">HTTP 模式开箱可用：下载走清华镜像，上传走 Cloudflare；iperf3 公共节点常繁忙，失败时请改用 HTTP 或自建服务器。测速会消耗 WAN 流量。</div>
+                    <button class="btn btn-outline-secondary w-100 mt-2" id="speed-latency">延迟 / 抖动测试</button>
+                    <div class="text-secondary small mt-2" id="speed-latency-result">尚未测试延迟</div>
+                    <div class="text-secondary small mt-2">HTTP 模式开箱可用：下载走所选镜像，上传走 Cloudflare；iperf3 公共节点常繁忙，失败时请改用 HTTP 或自建服务器。测速会消耗 WAN 流量。</div>
                   </div>
                 </div>
               </div>
@@ -629,6 +810,26 @@
                     <div class="cq-kv"><span>/tmp</span><b id="sys-tmp">-</b></div>
                     <div class="cq-kv"><span>2.4G 流量</span><b id="sys-wifi-2g">-</b></div>
                     <div class="cq-kv"><span>5G 流量</span><b id="sys-wifi-5g">-</b></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">PDP / QoS 会话</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-sm btn-outline-secondary" id="qos-refresh">刷新</button>
+                    </div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead><tr><th>CID</th><th>Bearer</th><th>APN</th><th>IP</th><th>网关</th><th>DNS</th></tr></thead>
+                        <tbody id="qos-sessions">
+                          <tr><td colspan="6" class="text-center text-secondary py-4">加载中…</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
               </div>

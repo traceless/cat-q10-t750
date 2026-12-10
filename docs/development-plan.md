@@ -4,7 +4,7 @@
 > 设备：Compal Cat_Q10 / 项目号 HT63 / SoC MT6890（Dimensity 700）
 > 固件：OpenWrt 19.07-SNAPSHOT `r0+11075-7943205`，软件版本 `RMLN1.00.01.043_0000`
 > 前端组件库：Tabler（Bootstrap 5.3，dark 主题，自托管）
-> 文档状态：方案定稿，M0–M4 已交付，M5 移动端/审计已完成
+> 文档状态：方案定稿，M0–M4 已交付，M5 与 P5 功能移植已完成
 
 ---
 
@@ -93,7 +93,70 @@ M0（骨架 + 登录 + 仪表盘数据打通）已完成并部署到设备：
 
 > 说明：本阶段只完成 M5 中的移动端与审计；LED、省电、IMEI 工程页、设备历史/电量曲线尚未开始。
 
-项目文件：`web/`（前端）、`device/api.lua`（后端）、`device/menu.d/` + `device/luci-static/`（LuCI 入口）、`tools/deploy.py`、`deploy.sh`、`rollback.sh`。
+### 0.6 短信转发（2026-12-09）
+
+| 能力 | 实现 |
+|---|---|
+| 触发方式 | `catq10forward` procd 服务每 30 秒执行 `/usr/lib/catq10/forward.lua`，读取 `/data/misc/smsDB.db` 中 `ID` 大于游标的新短信 |
+| 渠道 | 钉钉机器人（支持加签）、飞书机器人（支持签名）、SMTP 邮件（SSL / STARTTLS / 不加密，AUTH LOGIN） |
+| 配置 | `/data/catq10/forward.json`，权限 600；游标与时间写入 `/data/catq10/forward_state.json`；日志 `/data/catq10/forward.log`（200KB 轮转） |
+| 接口 | `forward` 读取配置/游标/日志；`forward_set` 校验并保存；`forward_test` 向启用渠道发送测试消息 |
+| 页面 | 短信页新增「短信转发」卡片：总开关、三渠道配置、保存、测试发送、最近转发状态 |
+| 审计 | `forward.set`、`forward.test` 记入审计日志 |
+| 验收 | 本地模拟钉钉/飞书 HTTP 与 SMTP（明文 + 自签 TLS）验证三渠道发送成功；注入新短信后 30 秒内自动转发，游标前进；测试数据已清理 |
+
+> 说明：默认只为启用后的新短信转发，历史短信不补发；首次轮询会写入基线游标。邮件 SSL 已实测，STARTTLS 未实机验证。短信到达仍依赖 modem 正常写入 `smsDB.db`，当前固件收信异常时不会产生转发。
+
+### 0.7 P5 功能移植（2026-12-09）
+
+从 `luci-app-t750-webui` 移植前 5 项能力：
+
+| 能力 | 实现与验证 |
+|---|---|
+| 流量统计 + 月度限额 | 新增 `catq10.traffic` 库、`catq10traffic` 采样守护、流量页；统计 `ccmni*`，支持额度、账单日、采样间隔、超限 iptables 断网（独立链 `CQ10_QUOTA`）。已实测本月/今日/累计与设置保存 |
+| 短信中心（SMSC） | `smsc` / `smsc_set`，读取 `AT+CSCA?`，写入后回读校验；已实测当前号码 `<已隐去>` |
+| SMS AT 发送 | `sms_send` 优先走 AT 文本模式（自动 GSM/UCS2），失败再回退厂商接口；已实测 `AT+CMGS` 仍返回 ERROR，当前固件发送仍受 WMS 限制 |
+| USSD | `ussd` 接口，GSM7 编码/解码；`AT+CUSD` 可用，但实测 `*100#` 无网络响应，属当前 SIM/网络限制 |
+| QoS / PDP | `qos` 接口 + 系统信息页表格；读取 `AT+CGCONTRDP`，已显示 2 条 `ctnet` 会话（网关/DNS，IP 字段固件不上报） |
+| 多节点测速 | HTTP 下载节点扩为清华/中科大/阿里/华为，新增 `speed_latency`（ping 平均/抖动/丢包）；已实测延迟结果返回 |
+
+> 说明：流量守护默认启用（限额关闭）；短信转发服务仍保持停用。USSD 与短信发送受当前网络/固件限制，接口与页面已就绪。
+
+### 0.8 短信收发故障修复（2026-12-10）
+
+**现象**：短信收不到，发送返回 ERROR；短信中心正常、SIM 存储为空。
+
+**定位**：
+- `cricli ims_get_config` 为 `0, 0`，`ims_get_status` 为 `State: 0`；
+- `AT+CIREG?` 返回 `2,0,0`，IMS 未注册；
+- `AT+CPMS?` 为 `SM 0/40`，`AT+CMGL=4` 为空；
+- 日志存在 `cri_wms_ind_register error: 10` 及 `ril_wms_*` 符号缺失。
+
+**修复**：
+- 执行 `cricli ims_set_config 1 1` 开启 VoLTE + IMS SMS，IMS 状态变为 `1`；
+- 新增 `/etc/init.d/catq10ims`，开机延时 12 秒后自动应用该配置；
+- 短信页读取前调用 `/sbin/sms_handler` 同步 SIM 短信到 `smsDB.db`；数据库为空时回退解析 `cricli get_msg_list`。
+
+**页面不显示补充修复**：
+- `sms` 接口曾重复调用 `out()`，响应体变成 JSON+HTTP 头+JSON，浏览器 JSON 解析失败；已改为单次输出。
+- 新增 `catq10sms` 同步服务，每 20 秒执行 `sms_handler`，把 SIM 新短信导入 `smsDB.db`；短信页每 20 秒自动刷新。
+- 已实测页面显示「可以」「测你」两条短信，未读数正确，无 JS 报错。
+
+**中文短信发送修复**：
+- 现象：中文短信 `AT+CMGS` 返回 `+CME ERROR: 500`，ASCII 短信正常；
+- 根因：`AT+CSCS="UCS2"` 模式下代码把目标号码也做了 UCS2 编码，modem 只接受 ASCII 号码；同时未设置 UCS2 的 DCS；
+- 修复：UCS2 分支只对正文做 `to_ucs2_hex`，号码保持 ASCII 原样；并设置 `AT+CSMP=17,167,0,8`（GSM7 用 DCS 0），发送后 `26` 结尾；
+- 结论：属于 AT 编码参数问题，不涉及 NV 权限，无需固件/IMEI 式补丁，AT 路径可直接绕过厂商 WMS 发送。
+
+**验证**：
+- 中文「最终中文测试」经 AT 通道发送返回 `ok:true`，未再出现 500；
+- 开启后 IMS 注册成功，数据业务不受影响；
+- 发送自测短信成功，随后收到两条入库短信（含用户此前发送的测试短信）；
+- 控制台收件箱正常显示、删除成功；测试短信已删除，用户短信保留。
+
+> 说明：厂商 WMS 指示注册仍报错，但 `sms_handler` 可从 SIM 存储同步，短信收发已恢复正常。恢复原状可执行 `cricli ims_set_config 0 0` 并停用 `catq10ims`。
+
+项目文件：`web/`（前端）、`device/api.lua`（后端）、`device/usr/lib/catq10/forward.lua`（转发脚本）、`device/etc/init.d/catq10forward`（服务）、`device/menu.d/` + `device/luci-static/`（LuCI 入口）、`tools/deploy.py`、`deploy.sh`、`rollback.sh`。
 
 ---
 

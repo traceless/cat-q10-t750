@@ -1,0 +1,329 @@
+-- Cat Q10 流量统计与月度限额公共库（从 T750 插件移植）
+-- 状态持久化到 /data/catq10，重启不丢失。
+
+local jsonc = require "luci.jsonc"
+local M = {}
+
+local CONFIG = "/data/catq10/traffic.json"
+local STATE = "/data/catq10/traffic_state.json"
+local LOCKDIR = "/var/lock/catq10-traffic.lua"
+local CHAIN = "CQ10_QUOTA"
+local CHAIN6 = "CQ10_QUOTA6"
+local MB = 1024 * 1024
+
+local function sh(cmd)
+	local p = io.popen(cmd .. " 2>/dev/null")
+	if not p then return "" end
+	local o = p:read("*a") or ""
+	p:close()
+	return o
+end
+
+local function ok(cmd)
+	local r = os.execute(cmd .. " >/dev/null 2>&1")
+	return r == 0 or r == true
+end
+
+local function trim(s)
+	return ((s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function readfile(path)
+	local f = io.open(path, "r")
+	if not f then return nil end
+	local c = f:read("*a")
+	f:close()
+	return c
+end
+
+local function writefile(path, data)
+	local f = io.open(path, "w")
+	if not f then return false end
+	f:write(data)
+	f:close()
+	return true
+end
+
+local function tonum(v, default)
+	local n = tonumber(v)
+	if n == nil then return default end
+	return n
+end
+
+-- ---------------------------------------------------------------- locking
+
+local function sleep_s(seconds)
+	local ok_io, nixio = pcall(require, "nixio")
+	if ok_io and nixio and nixio.nanosleep then
+		local s = math.floor(seconds)
+		local ns = math.floor((seconds - s) * 1000000000)
+		nixio.nanosleep(s, ns)
+	else
+		os.execute("sleep " .. tostring(seconds))
+	end
+end
+
+function M.lock(timeout_ms)
+	local deadline = os.time() + math.max(1, math.floor((timeout_ms or 3000) / 1000))
+	repeat
+		if ok("mkdir " .. LOCKDIR) then return true end
+		sleep_s(0.05)
+	until os.time() >= deadline
+	return false
+end
+
+function M.unlock()
+	os.execute("rmdir " .. LOCKDIR .. " >/dev/null 2>&1")
+end
+
+-- ---------------------------------------------------------------- config
+
+function M.config()
+	local t = {}
+	local raw = readfile(CONFIG)
+	if raw then
+		local okp, v = pcall(jsonc.parse, raw)
+		if okp and type(v) == "table" then t = v end
+	end
+	local function num(key, default)
+		local n = tonumber(t[key])
+		if n == nil then return default end
+		return n
+	end
+	local quota = num("quota_mb", 0)
+	local billing = num("billing_day", 1)
+	local sample = num("sample", 60)
+	return {
+		enabled = t.enabled == true or t.enabled == 1 or t.enabled == "1",
+		quota_mb = math.max(0, math.min(1048576, math.floor(quota))),
+		billing_day = math.max(1, math.min(28, math.floor(billing))),
+		cutoff = t.cutoff ~= false,
+		sample = math.max(10, math.min(600, math.floor(sample))),
+	}
+end
+
+function M.save_config(t)
+	return writefile(CONFIG, jsonc.stringify(t))
+end
+
+-- ---------------------------------------------------------------- state
+
+function M.load_state()
+	local raw = readfile(STATE)
+	if raw then
+		local ok_parse, t = pcall(jsonc.parse, raw)
+		if ok_parse and type(t) == "table" then return t end
+	end
+	return {}
+end
+
+function M.save_state(st)
+	st.updated = os.time()
+	local data = jsonc.stringify(st)
+	local tmp = STATE .. ".tmp"
+	if writefile(tmp, data) then
+		os.rename(tmp, STATE)
+	end
+end
+
+-- ---------------------------------------------------------------- counters
+
+local function counters(dev)
+	if not dev or dev == "" then return nil end
+	local rx = tonumber(trim(sh("cat /sys/class/net/" .. dev .. "/statistics/rx_bytes")))
+	local tx = tonumber(trim(sh("cat /sys/class/net/" .. dev .. "/statistics/tx_bytes")))
+	if not rx or not tx then return nil end
+	return rx + tx, rx, tx
+end
+
+-- 当前蜂窝承载设备：优先 wan 接口的 l3_device，其次默认路由，最后取计数最大的 ccmni。
+function M.wan_device()
+	local raw = sh("ubus call network.interface.wan status")
+	local ok_parse, t = pcall(jsonc.parse, raw)
+	if ok_parse and type(t) == "table" and t.up == true then
+		local d = t.l3_device or t.device
+		if type(d) == "string" and d:match("^ccmni") then return d end
+	end
+	local f = io.open("/proc/net/route", "r")
+	if f then
+		for line in f:lines() do
+			local iface, dest = line:match("^(%S+)%s+(%S+)")
+			if iface and dest == "00000000" and iface:match("^ccmni") then
+				f:close()
+				return iface
+			end
+		end
+		f:close()
+	end
+	local best, bestv = nil, -1
+	for dev in sh("ls /sys/class/net"):gmatch("%S+") do
+		if dev:match("^ccmni") then
+			local v = counters(dev)
+			if v and v > bestv then best, bestv = dev, v end
+		end
+	end
+	return best or "ccmni"
+end
+
+-- ---------------------------------------------------------------- billing
+
+-- 账单周期键：账单日之前属于上一个自然月。
+local function billing_cycle(day, now)
+	local t = os.date("*t", now)
+	local y, m = t.year, t.month
+	if t.day < day then
+		m = m - 1
+		if m == 0 then m = 12; y = y - 1 end
+	end
+	return string.format("%04d-%02d", y, m)
+end
+
+function M.sample(cfg, st)
+	local dev = M.wan_device()
+	local total = counters(dev)
+	if not total then return st end
+
+	local initialized = type(st.raw_total) == "number"
+	local delta = 0
+	if not initialized then
+		st.total = 0
+	elseif st.iface == dev then
+		if total >= st.raw_total then
+			delta = total - st.raw_total
+		else
+			-- 驱动/接口重置，计数器归零后从当前值重新累计。
+			delta = total
+		end
+	end
+
+	st.total = (tonum(st.total, 0)) + delta
+	st.raw_total = total
+	st.iface = dev
+
+	local now = os.time()
+	local cycle = billing_cycle(cfg.billing_day, now)
+	if st.cycle ~= cycle then
+		st.cycle = cycle
+		st.month_base = st.total
+	end
+	local day = os.date("%Y-%m-%d", now)
+	if st.day ~= day then
+		st.day = day
+		st.day_base = st.total
+	end
+	st.month_base = tonum(st.month_base, 0)
+	st.day_base = tonum(st.day_base, 0)
+	st.month_used = math.max(0, st.total - st.month_base)
+	st.day_used = math.max(0, st.total - st.day_base)
+	st.updated = now
+	return st
+end
+
+-- ---------------------------------------------------------------- firewall
+
+local function has_command(name)
+	return ok("command -v " .. name)
+end
+
+local function ensure_chain(family, chain)
+	local ipt = family == 6 and "ip6tables" or "iptables"
+	os.execute(ipt .. " -N " .. chain .. " >/dev/null 2>&1")
+	if not ok(ipt .. " -C FORWARD -j " .. chain) then
+		os.execute(ipt .. " -I FORWARD 1 -j " .. chain .. " >/dev/null 2>&1")
+	end
+	os.execute(ipt .. " -F " .. chain .. " >/dev/null 2>&1")
+end
+
+-- on=true 时阻断 LAN 到蜂窝 WAN 的转发；管理后台、短信和内网不受影响。
+function M.set_block(on)
+	ensure_chain(4, CHAIN)
+	if on then
+		os.execute("iptables -A " .. CHAIN .. " -i br-lan -o ccmni+ -j REJECT >/dev/null 2>&1")
+	end
+	if has_command("ip6tables") then
+		ensure_chain(6, CHAIN6)
+		if on then
+			os.execute("ip6tables -A " .. CHAIN6 .. " -i br-lan -o ccmni+ -j REJECT >/dev/null 2>&1")
+		end
+	end
+end
+
+function M.clear_block()
+	ensure_chain(4, CHAIN)
+	if has_command("ip6tables") then ensure_chain(6, CHAIN6) end
+end
+
+local function rule_present(family, chain)
+	local ipt = family == 6 and "ip6tables" or "iptables"
+	return ok(ipt .. " -C " .. chain .. " -i br-lan -o ccmni+ -j REJECT")
+		and ok(ipt .. " -C FORWARD -j " .. chain)
+end
+
+function M.evaluate(cfg, st)
+	local quota = (tonum(cfg.quota_mb, 0)) * MB
+	local over = cfg.enabled and quota > 0 and (tonum(st.month_used, 0)) >= quota
+	local block = over and cfg.cutoff
+	st.over = over
+	-- 每次采样都核对规则是否还在；fw3 重载会清掉自定义链。
+	local v4 = rule_present(4, CHAIN)
+	local v6 = has_command("ip6tables") and rule_present(6, CHAIN6)
+	if block then
+		if not v4 or (has_command("ip6tables") and not v6) then
+			M.set_block(true)
+			st.fw_at = os.time()
+		end
+	elseif v4 or v6 then
+		M.clear_block()
+		st.fw_at = os.time()
+	end
+	st.cutoff = block
+	return st, over
+end
+
+function M.reset()
+	local cfg = M.config()
+	local st = M.load_state()
+	local dev = M.wan_device()
+	local total = counters(dev) or 0
+	st.total = 0
+	st.raw_total = total
+	st.iface = dev
+	st.month_base = 0
+	st.day_base = 0
+	st.month_used = 0
+	st.day_used = 0
+	st.cycle = billing_cycle(cfg.billing_day, os.time())
+	st.day = os.date("%Y-%m-%d")
+	st.over = false
+	st.cutoff = false
+	st.fw_at = os.time()
+	M.clear_block()
+	M.save_state(st)
+	return st
+end
+
+function M.usage(cfg, st)
+	local quota_bytes = (tonum(cfg.quota_mb, 0)) * MB
+	local month_used = tonum(st.month_used, 0)
+	return {
+		ok = true,
+		enabled = cfg.enabled,
+		quota_mb = cfg.quota_mb,
+		billing_day = cfg.billing_day,
+		cutoff_enabled = cfg.cutoff,
+		sample = cfg.sample,
+		used_total = tonum(st.total, 0),
+		month_used = month_used,
+		day_used = tonum(st.day_used, 0),
+		quota_bytes = quota_bytes,
+		iface = st.iface or "",
+		updated = tonum(st.updated, 0),
+		cycle = st.cycle or "",
+		over = cfg.enabled and quota_bytes > 0 and month_used >= quota_bytes,
+		cutoff_active = st.cutoff == true,
+		stale = (os.time() - tonum(st.updated, 0)) > cfg.sample * 3,
+	}
+end
+
+M.MB = MB
+return M

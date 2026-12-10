@@ -231,7 +231,7 @@
 
   function setView(name) {
     currentView = name;
-    const views = { dashboard: 'view-dashboard', band: 'view-band', cell: 'view-cell', wifi: 'view-wifi', sms: 'view-sms', speed: 'view-speed', system: 'view-system', at: 'view-at' };
+    const views = { dashboard: 'view-dashboard', band: 'view-band', cell: 'view-cell', wifi: 'view-wifi', sms: 'view-sms', traffic: 'view-traffic', speed: 'view-speed', system: 'view-system', at: 'view-at' };
     Object.keys(views).forEach(function (k) {
       $(views[k]).classList.toggle('d-none', k !== name);
     });
@@ -245,8 +245,9 @@
       band: ['锁频', 'LTE / NR5G 频段锁定'],
       cell: ['小区锁定', '按 PCI 锁定服务小区'],
       wifi: ['WiFi', '2.4G / 5G 无线设置'],
-      sms: ['短信', '收发与收件箱'],
-      speed: ['测速', 'iperf3 上下行带宽测试'],
+      sms: ['短信', '收发、短信中心与 USSD'],
+      traffic: ['流量', '本月用量与套餐限额'],
+      speed: ['测速', '多节点带宽与延迟测试'],
       system: ['系统信息', '硬件、WAN、资源与日志'],
       at: ['AT 终端', '底层调试与诊断']
     };
@@ -259,9 +260,15 @@
     if (name === 'band') loadBands();
     if (name === 'cell') renderCellLocks(lastCells);
     if (name === 'wifi') loadWifi();
-    if (name === 'sms') loadSms();
+    if (name === 'sms') {
+      loadSms(); loadForward(); loadSmsc();
+      if (!smsTimer) smsTimer = setInterval(loadSms, 20000);
+    } else if (smsTimer) {
+      clearInterval(smsTimer); smsTimer = null;
+    }
+    if (name === 'traffic') loadTraffic();
     if (name === 'speed') loadSpeed();
-    if (name === 'system') { loadSystem(); loadLogs(); loadAudit(); }
+    if (name === 'system') { loadSystem(); loadLogs(); loadAudit(); loadQos(); }
     if (name === 'at') setTimeout(function () { $('at-input').focus(); }, 60);
   }
 
@@ -270,7 +277,7 @@
       a.addEventListener('click', function (ev) {
         const name = a.getAttribute('data-nav');
         if (name === 'dashboard' || name === 'band' || name === 'cell' || name === 'wifi' ||
-            name === 'sms' || name === 'speed' || name === 'system' || name === 'at') {
+            name === 'sms' || name === 'traffic' || name === 'speed' || name === 'system' || name === 'at') {
           ev.preventDefault();
           location.hash = '#/' + (name === 'dashboard' ? '' : name);
           setView(name);
@@ -635,6 +642,8 @@
     }).join('');
   }
 
+  let smsTimer = null;
+
   async function loadSms() {
     try {
       smsData = await CQAPI.sms();
@@ -643,6 +652,117 @@
       if (e && e.code === 401) { showLogin(); return; }
       $('sms-list').innerHTML = '<div class="p-4 text-center text-danger">' +
         escHtml((e && e.message) || '读取短信失败') + '</div>';
+    }
+  }
+
+  /* ---------- 短信转发 ---------- */
+
+  function fwdCfgFromForm() {
+    return {
+      enabled: $('fwd-enabled').checked,
+      dingtalk: {
+        enabled: $('fwd-ding-enable').checked,
+        url: $('fwd-ding-url').value.trim(),
+        secret: $('fwd-ding-secret').value.trim()
+      },
+      feishu: {
+        enabled: $('fwd-fei-enable').checked,
+        url: $('fwd-fei-url').value.trim(),
+        secret: $('fwd-fei-secret').value.trim()
+      },
+      email: {
+        enabled: $('fwd-mail-enable').checked,
+        host: $('fwd-mail-host').value.trim(),
+        port: Number($('fwd-mail-port').value) || 465,
+        tls: $('fwd-mail-tls').value,
+        user: $('fwd-mail-user').value.trim(),
+        pass: $('fwd-mail-pass').value,
+        from: $('fwd-mail-from').value.trim(),
+        to: $('fwd-mail-to').value.trim()
+      }
+    };
+  }
+
+  function fwdCfgToForm(cfg) {
+    cfg = cfg || {};
+    const ding = cfg.dingtalk || {};
+    const fei = cfg.feishu || {};
+    const em = cfg.email || {};
+    $('fwd-enabled').checked = !!cfg.enabled;
+    $('fwd-ding-enable').checked = !!ding.enabled;
+    $('fwd-ding-url').value = ding.url || '';
+    $('fwd-ding-secret').value = ding.secret || '';
+    $('fwd-fei-enable').checked = !!fei.enabled;
+    $('fwd-fei-url').value = fei.url || '';
+    $('fwd-fei-secret').value = fei.secret || '';
+    $('fwd-mail-enable').checked = !!em.enabled;
+    $('fwd-mail-host').value = em.host || '';
+    $('fwd-mail-port').value = em.port || 465;
+    $('fwd-mail-tls').value = em.tls || 'ssl';
+    $('fwd-mail-user').value = em.user || '';
+    $('fwd-mail-pass').value = em.pass || '';
+    $('fwd-mail-from').value = em.from || '';
+    $('fwd-mail-to').value = em.to || '';
+  }
+
+  function fwdStatus(text, cls) {
+    const el = $('fwd-status');
+    el.className = 'small mt-2 ' + (cls || 'text-secondary');
+    el.textContent = text;
+  }
+
+  async function loadForward() {
+    try {
+      const r = await CQAPI.forward();
+      fwdCfgToForm(r.config || {});
+      const st = r.state || {};
+      const bits = [];
+      if (st.last_id) bits.push('游标 #' + st.last_id);
+      if (st.last_ts) {
+        bits.push('最近转发 ' + new Date(Number(st.last_ts) * 1000)
+          .toLocaleString('zh-CN', { hour12: false }));
+      }
+      const log = r.log || [];
+      if (log.length) bits.push('最近日志：' + log[log.length - 1]);
+      fwdStatus(bits.join(' · ') || '尚未产生转发记录', 'text-secondary mt-2');
+    } catch (e) {
+      fwdStatus((e && e.message) || '读取转发配置失败', 'text-danger mt-2');
+    }
+  }
+
+  async function saveForward() {
+    const btn = $('fwd-save');
+    btn.disabled = true;
+    try {
+      await CQAPI.forwardSet(fwdCfgFromForm());
+      toast('转发配置已保存', 'success');
+      loadForward();
+    } catch (e) {
+      fwdStatus((e && e.message) || '保存失败', 'text-danger mt-2');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function testForward() {
+    const btn = $('fwd-test');
+    btn.disabled = true;
+    fwdStatus('正在发送测试消息…', 'text-secondary mt-2');
+    try {
+      const r = await CQAPI.forwardTest();
+      if (!r.ok) { fwdStatus(r.error || '测试失败', 'text-danger mt-2'); return; }
+      const labels = { dingtalk: '钉钉', feishu: '飞书', email: '邮件' };
+      const names = Object.keys(r.results || {});
+      const allOk = names.every(function (name) { return r.results[name] && r.results[name].ok; });
+      const parts = names.map(function (name) {
+        const x = r.results[name] || {};
+        return labels[name] + (x.ok ? ' 成功' : ' 失败：' + (x.message || ''));
+      });
+      fwdStatus(parts.join('；') || '没有启用的渠道', allOk ? 'text-success' : 'text-danger');
+    } catch (e) {
+      fwdStatus((e && e.message) || '测试失败', 'text-danger mt-2');
+    } finally {
+      btn.disabled = false;
     }
   }
 
@@ -665,6 +785,157 @@
       smsHint((e && e.message) || '发送失败', 'danger');
     } finally {
       btn.disabled = false;
+    }
+  }
+
+  /* ---------- 短信中心 / USSD ---------- */
+
+  async function loadSmsc() {
+    try {
+      const r = await CQAPI.smsc();
+      $('smsc-address').value = r.address || '';
+      $('smsc-address').dataset.current = r.address || '';
+      $('smsc-status').textContent = r.address ? '当前：' + r.address : '未读取到短信中心';
+    } catch (e) {
+      $('smsc-status').textContent = (e && e.message) || '读取失败';
+    }
+  }
+
+  async function saveSmsc() {
+    const address = $('smsc-address').value.trim();
+    if (!/^\+?\d{3,20}$/.test(address)) {
+      $('smsc-status').textContent = '短信中心号码格式不正确';
+      return;
+    }
+    if (!confirm('确定把短信中心修改为 ' + address + '？修改错误会导致短信发送失败。')) return;
+    const btn = $('smsc-save');
+    btn.disabled = true;
+    try {
+      const r = await CQAPI.smscSet(address, $('smsc-address').dataset.current || '');
+      $('smsc-address').value = r.address;
+      $('smsc-address').dataset.current = r.address;
+      $('smsc-status').textContent = '已保存：' + r.address;
+      toast('短信中心已更新', 'success');
+    } catch (e) {
+      $('smsc-status').textContent = (e && e.message) || '保存失败';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function sendUssd() {
+    const code = $('ussd-code').value.trim();
+    if (!/^[\d*#]{1,32}$/.test(code)) { $('ussd-reply').textContent = 'USSD 代码格式不正确'; return; }
+    if (!confirm('发送 USSD 代码 ' + code + '？运营商可能按次计费。')) return;
+    const btn = $('ussd-send');
+    btn.disabled = true;
+    $('ussd-reply').textContent = '等待网络响应…';
+    try {
+      const r = await CQAPI.ussd(code);
+      $('ussd-reply').textContent = (r.reply && r.reply !== '') ? r.reply : ('状态 ' + r.status + '（无文本回复）');
+    } catch (e) {
+      $('ussd-reply').textContent = (e && e.message) || 'USSD 发送失败';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  /* ---------- 流量 ---------- */
+
+  function fmtGB(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+    if (n >= 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+    return Math.round(n / 1024) + ' KB';
+  }
+
+  async function loadTraffic() {
+    try {
+      const r = await CQAPI.traffic();
+      const used = Number(r.month_used) || 0;
+      const quota = Number(r.quota_bytes) || 0;
+      $('traffic-month').textContent = fmtGB(used);
+      $('traffic-day').textContent = fmtGB(r.day_used);
+      $('traffic-total').textContent = fmtGB(r.used_total);
+      $('traffic-iface').textContent = r.iface || '-';
+      const pct = quota > 0 ? Math.min(100, used / quota * 100) : 0;
+      const bar = $('traffic-bar');
+      bar.style.width = pct.toFixed(1) + '%';
+      bar.className = 'progress-bar' + (pct >= 100 ? ' bg-danger' : (pct >= 90 ? ' bg-warning' : ''));
+      $('traffic-enabled').checked = !!r.enabled;
+      $('traffic-quota').value = quota > 0 ? (quota / 1024 / 1024 / 1024).toFixed(2) : 0;
+      $('traffic-billing').value = r.billing_day || 1;
+      $('traffic-sample').value = r.sample || 60;
+      $('traffic-cutoff').checked = !!r.cutoff_enabled;
+      const bits = [];
+      bits.push(r.enabled ? '限额已启用' : '限额未启用');
+      if (quota > 0) bits.push('已用 ' + pct.toFixed(1) + '%');
+      if (r.over) bits.push('已超限');
+      if (r.cutoff_active) bits.push('已执行断网');
+      if (r.updated) bits.push('更新于 ' + new Date(Number(r.updated) * 1000)
+        .toLocaleTimeString('zh-CN', { hour12: false }));
+      if (r.stale) bits.push('采样可能已停止');
+      $('traffic-status').textContent = bits.join(' · ');
+      $('traffic-status').className = 'text-secondary small mt-2' + (r.over ? ' text-danger' : '');
+    } catch (e) {
+      $('traffic-status').textContent = (e && e.message) || '读取流量失败';
+    }
+  }
+
+  async function saveTraffic() {
+    const enabled = $('traffic-enabled').checked;
+    const quotaGB = Number($('traffic-quota').value) || 0;
+    const cutoff = $('traffic-cutoff').checked;
+    if (enabled && cutoff && quotaGB > 0) {
+      if (!confirm('启用后，本月用量达到 ' + quotaGB + ' GB 时会阻断内网设备上网。确定继续？')) return;
+    }
+    const btn = $('traffic-save');
+    btn.disabled = true;
+    try {
+      await CQAPI.trafficSet({
+        enabled: enabled,
+        quota_mb: Math.round(quotaGB * 1024),
+        billing_day: Number($('traffic-billing').value) || 1,
+        sample: Number($('traffic-sample').value) || 60,
+        cutoff: cutoff,
+        confirm: true
+      });
+      toast('流量设置已保存', 'success');
+      loadTraffic();
+    } catch (e) {
+      toast((e && e.message) || '保存失败', 'danger');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function resetTraffic() {
+    if (!confirm('确定重置流量统计？累计值归零，套餐周期从当前时间重新计算。')) return;
+    try {
+      await CQAPI.trafficReset();
+      toast('流量统计已重置', 'success');
+      loadTraffic();
+    } catch (e) {
+      toast((e && e.message) || '重置失败', 'danger');
+    }
+  }
+
+  /* ---------- QoS ---------- */
+
+  async function loadQos() {
+    try {
+      const r = await CQAPI.qos();
+      const rows = (r.sessions || []).map(function (s) {
+        return '<tr><td>' + escHtml(String(s.cid || '-')) + '</td><td>' +
+          escHtml(String(s.bearer || '-')) + '</td><td>' + escHtml(s.apn || '-') +
+          '</td><td>' + escHtml(s.ip || '-') + '</td><td>' + escHtml(s.gateway || '-') +
+          '</td><td>' + escHtml([s.dns1, s.dns2].filter(Boolean).join(', ') || '-') + '</td></tr>';
+      }).join('');
+      $('qos-sessions').innerHTML = rows ||
+        '<tr><td colspan="6" class="text-center text-secondary py-4">当前无活动 PDP 会话</td></tr>';
+    } catch (e) {
+      $('qos-sessions').innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">' +
+        escHtml((e && e.message) || '读取失败') + '</td></tr>';
     }
   }
 
@@ -730,6 +1001,12 @@
     'wifi.set': '修改 WiFi',
     'sms.send': '发送短信',
     'sms.send_fail': '短信发送失败',
+    'forward.set': '修改短信转发',
+    'forward.test': '测试短信转发',
+    'sms.smsc': '修改短信中心',
+    'sms.ussd': '发送 USSD',
+    'traffic.set': '修改流量设置',
+    'traffic.reset': '重置流量统计',
     'imei.set': '修改 IMEI',
     'imei.set_fail': '修改 IMEI 失败',
     'system.reboot': '重启设备'
@@ -810,6 +1087,7 @@
 
   async function startSpeed() {
     const mode = $('speed-mode').value;
+    const node = $('speed-node').value;
     let host = '', port = 0;
     if (mode === 'iperf') {
       const sel = $('speed-server').value;
@@ -828,7 +1106,7 @@
     btn.disabled = true;
     try {
       await CQAPI.speedStart({
-        mode: mode, host: host, port: port,
+        mode: mode, host: host, port: port, node: node,
         direction: $('speed-direction').value,
         duration: Number($('speed-duration').value) || 5
       });
@@ -842,7 +1120,27 @@
     }
   }
 
-  /* ---------- 网络模式 ---------- */
+  async function testLatency() {
+    const node = $('speed-node').value;
+    const btn = $('speed-latency');
+    btn.disabled = true;
+    $('speed-latency-result').textContent = '正在 Ping 节点…';
+    try {
+      const r = await CQAPI.speedLatency(node);
+      if (!r.ok) {
+        $('speed-latency-result').textContent = (r.name || node) + '：' + (r.error || '测试失败') +
+          (r.loss != null ? '，丢包 ' + r.loss + '%' : '');
+        return;
+      }
+      $('speed-latency-result').textContent = (r.name || node) + '：平均 ' + Number(r.avg).toFixed(1) +
+        ' ms · 抖动 ' + Number(r.jitter).toFixed(1) + ' ms · 最小/最大 ' +
+        Number(r.min).toFixed(1) + '/' + Number(r.max).toFixed(1) + ' ms · 丢包 ' + r.loss + '%';
+    } catch (e) {
+      $('speed-latency-result').textContent = (e && e.message) || '延迟测试失败';
+    } finally {
+      btn.disabled = false;
+    }
+  }
 
   function pendingTick() {
     const left = Math.max(0, Math.ceil((pending.deadline - Date.now()) / 1000));
@@ -1051,6 +1349,13 @@
 
     $('sms-send').addEventListener('click', sendSms);
     $('sms-refresh').addEventListener('click', loadSms);
+    $('smsc-save').addEventListener('click', saveSmsc);
+    $('ussd-send').addEventListener('click', sendUssd);
+    $('traffic-save').addEventListener('click', saveTraffic);
+    $('traffic-reset').addEventListener('click', resetTraffic);
+    $('qos-refresh').addEventListener('click', loadQos);
+    $('fwd-save').addEventListener('click', saveForward);
+    $('fwd-test').addEventListener('click', testForward);
     $('sms-list').addEventListener('click', async function (ev) {
       const rd = ev.target.closest('[data-sms-read]');
       const del = ev.target.closest('[data-sms-del]');
@@ -1068,11 +1373,13 @@
 
     $('speed-mode').addEventListener('change', function () {
       $('speed-iperf').classList.toggle('d-none', this.value !== 'iperf');
+      $('speed-http').classList.toggle('d-none', this.value !== 'http');
     });
     $('speed-server').addEventListener('change', function () {
       $('speed-custom').classList.toggle('d-none', this.value !== '__custom__');
     });
     $('speed-start').addEventListener('click', startSpeed);
+    $('speed-latency').addEventListener('click', testLatency);
 
     $('sys-log-refresh').addEventListener('click', loadLogs);
     $('sys-audit-refresh').addEventListener('click', loadAudit);
@@ -1133,7 +1440,7 @@
 
     const hash = (location.hash || '').replace(/^#\/?/, '');
     if (hash === 'band' || hash === 'cell' || hash === 'wifi' || hash === 'sms' ||
-        hash === 'speed' || hash === 'system' || hash === 'at') setView(hash);
+        hash === 'traffic' || hash === 'speed' || hash === 'system' || hash === 'at') setView(hash);
 
     try {
       await CQAPI.whoami();

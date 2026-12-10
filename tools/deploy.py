@@ -14,11 +14,27 @@ WEB_DIR = os.path.join(ROOT, "web")
 API_LUA = os.path.join(ROOT, "device", "api.lua")
 MENU_JSON = os.path.join(ROOT, "device", "menu.d", "60_catq10.json")
 VIEW_JS = os.path.join(ROOT, "device", "luci-static", "view", "catq10", "console.js")
+FWD_LUA = os.path.join(ROOT, "device", "usr", "lib", "catq10", "forward.lua")
+FWD_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10forward")
+TRAFFIC_LUA = os.path.join(ROOT, "device", "usr", "lib", "lua", "catq10", "traffic.lua")
+TRAFFIC_DAEMON = os.path.join(ROOT, "device", "usr", "lib", "catq10", "traffic_daemon.lua")
+TRAFFIC_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10traffic")
+IMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10ims")
+SMS_SYNC = os.path.join(ROOT, "device", "usr", "lib", "catq10", "sms_sync.sh")
+SMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10sms")
 
 DST_WEB = "/www_phoneapp/console"
 DST_API = "/www/cgi-bin/api.lua"
 DST_MENU = "/usr/share/luci/menu.d/60_catq10.json"
 DST_VIEW = "/www/luci-static/resources/view/catq10/console.js"
+DST_FWD_LUA = "/usr/lib/catq10/forward.lua"
+DST_FWD_INIT = "/etc/init.d/catq10forward"
+DST_TRAFFIC_LUA = "/usr/lib/lua/catq10/traffic.lua"
+DST_TRAFFIC_DAEMON = "/usr/lib/catq10/traffic_daemon.lua"
+DST_TRAFFIC_INIT = "/etc/init.d/catq10traffic"
+DST_IMS_INIT = "/etc/init.d/catq10ims"
+DST_SMS_SYNC = "/usr/lib/catq10/sms_sync.sh"
+DST_SMS_INIT = "/etc/init.d/catq10sms"
 
 
 async def ensure_dir(sftp, path):
@@ -78,7 +94,8 @@ async def connect(args):
 
 async def deploy(conn, args):
     print("== 检查目标文件 ==")
-    for f in (WEB_DIR, API_LUA, MENU_JSON, VIEW_JS):
+    for f in (WEB_DIR, API_LUA, MENU_JSON, VIEW_JS, FWD_LUA, FWD_INIT,
+              TRAFFIC_LUA, TRAFFIC_DAEMON, TRAFFIC_INIT, IMS_INIT, SMS_SYNC, SMS_INIT):
         if not os.path.exists(f):
             print("缺少本地文件: " + f)
             return False
@@ -93,7 +110,32 @@ async def deploy(conn, args):
         await put_file(sftp, API_LUA, DST_API, 0o755)
         await put_file(sftp, MENU_JSON, DST_MENU, 0o644)
         await put_file(sftp, VIEW_JS, DST_VIEW, 0o644)
+        await put_file(sftp, FWD_LUA, DST_FWD_LUA, 0o644)
+        await put_file(sftp, FWD_INIT, DST_FWD_INIT, 0o755)
+        await put_file(sftp, TRAFFIC_LUA, DST_TRAFFIC_LUA, 0o644)
+        await put_file(sftp, TRAFFIC_DAEMON, DST_TRAFFIC_DAEMON, 0o644)
+        await put_file(sftp, TRAFFIC_INIT, DST_TRAFFIC_INIT, 0o755)
+        await put_file(sftp, IMS_INIT, DST_IMS_INIT, 0o755)
+        await put_file(sftp, SMS_SYNC, DST_SMS_SYNC, 0o755)
+        await put_file(sftp, SMS_INIT, DST_SMS_INIT, 0o755)
     print("  后端与 LuCI 入口已上传")
+
+    print("== 启动流量采样服务 ==")
+    await run(conn, "/etc/init.d/catq10traffic enable; "
+                    "/etc/init.d/catq10traffic restart >/dev/null 2>&1 || "
+                    "/etc/init.d/catq10traffic start >/dev/null 2>&1", quiet=True)
+    await run(conn, "/etc/init.d/catq10ims enable; "
+                    "/etc/init.d/catq10ims start >/dev/null 2>&1", quiet=True)
+    await run(conn, "/etc/init.d/catq10sms enable; "
+                    "/etc/init.d/catq10sms restart >/dev/null 2>&1 || "
+                    "/etc/init.d/catq10sms start >/dev/null 2>&1", quiet=True)
+    print("  完成")
+
+    print("== 启动短信转发服务 ==")
+    await run(conn, "/etc/init.d/catq10forward enable; "
+                    "/etc/init.d/catq10forward restart >/dev/null 2>&1 || "
+                    "/etc/init.d/catq10forward start >/dev/null 2>&1", quiet=True)
+    print("  完成")
 
     print("== 清理 LuCI 缓存 ==")
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; mkdir -p /data/catq10", quiet=True)
@@ -134,7 +176,17 @@ async def rollback(conn):
     print("== 回滚 ==")
     for p in (DST_WEB, "/www/luci-static/resources/view/catq10"):
         await run(conn, "rm -rf " + p, quiet=True)
-    for p in (DST_API, DST_MENU):
+    await run(conn, "/etc/init.d/catq10forward stop >/dev/null 2>&1; "
+                    "/etc/init.d/catq10forward disable >/dev/null 2>&1", quiet=True)
+    await run(conn, "/etc/init.d/catq10traffic stop >/dev/null 2>&1; "
+                    "/etc/init.d/catq10traffic disable >/dev/null 2>&1", quiet=True)
+    await run(conn, "/etc/init.d/catq10ims stop >/dev/null 2>&1; "
+                    "/etc/init.d/catq10ims disable >/dev/null 2>&1", quiet=True)
+    await run(conn, "/etc/init.d/catq10sms stop >/dev/null 2>&1; "
+                    "/etc/init.d/catq10sms disable >/dev/null 2>&1", quiet=True)
+    for p in (DST_API, DST_MENU, DST_FWD_LUA, DST_FWD_INIT,
+              DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
+              DST_SMS_SYNC, DST_SMS_INIT):
         await run(conn, "rm -f " + p, quiet=True)
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache", quiet=True)
 
