@@ -598,8 +598,9 @@ body {
   color: var(--cq-text);
 }
 
-/* 顶栏里的图标按钮 */
-.cq-theme-toggle-btn:not(.cq-theme-toggle) {
+/* 顶栏里的图标按钮（与主题按钮同尺寸） */
+.cq-theme-toggle-btn:not(.cq-theme-toggle),
+.cq-btn-adapt {
   width: 34px;
   height: 34px;
   padding: 0;
@@ -706,14 +707,6 @@ body.cq-drawer-lock {
 }
 
 @media (max-width: 991.98px) {
-  .page-header .btn-list .cq-btn-adapt {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-    display: inline-grid;
-    place-items: center;
-    font-size: 15px;
-  }
   .navbar-vertical {
     position: fixed !important;
     top: 0;
@@ -762,7 +755,8 @@ body.cq-drawer-lock {
     gap: 6px;
   }
   .page-header .row > .col-auto.ms-auto {
-    width: 100%;
+    flex: 0 0 auto;
+    width: auto;
   }
   .cq-hero .row > .col-auto {
     width: 100%;
