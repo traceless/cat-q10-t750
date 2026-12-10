@@ -40,6 +40,12 @@ DST_IMS_INIT = "/etc/init.d/catq10ims"
 DST_SMS_SYNC = "/usr/lib/catq10/sms_sync.sh"
 DST_SMS_INIT = "/etc/init.d/catq10sms"
 
+# 部署前备份，回滚时优先从备份恢复
+BACKUP_DIR = "/data/catq10/backup/last"
+BACKUP_PATHS = [DST_WEB, DST_API, DST_MENU, DST_VIEW, DST_FWD_LUA, DST_FWD_INIT,
+                DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
+                DST_SMS_SYNC, DST_SMS_INIT]
+
 
 async def ensure_dir(sftp, path):
     parts = [p for p in path.split("/") if p]
@@ -87,6 +93,19 @@ def check(ok, label, detail=""):
     return ok
 
 
+async def backup_existing(conn):
+    await run(conn, "mkdir -p " + BACKUP_DIR, quiet=True)
+    n = 0
+    for p in BACKUP_PATHS:
+        out, _ = await run(
+            conn, "if [ -e %s ]; then cp -a %s %s/ && echo ok; fi" % (p, p, BACKUP_DIR),
+            quiet=True)
+        if "ok" in out:
+            n += 1
+    print("  已备份 %d 项到 %s" % (n, BACKUP_DIR))
+    return n
+
+
 async def connect(args):
     return await asyncssh.connect(
         args.host, 22, username=args.user, password=args.password,
@@ -106,6 +125,9 @@ async def deploy(conn, args):
 
     out, _ = await run(conn, "df -k /overlay | tail -1", quiet=True)
     print("  overlay: " + out.strip())
+
+    print("== 备份现有文件 ==")
+    await backup_existing(conn)
 
     print("== 上传前端 ==")
     async with conn.start_sftp_client() as sftp:
@@ -181,9 +203,6 @@ async def deploy(conn, args):
 
 async def rollback(conn):
     print("== 回滚 ==")
-    for p in (DST_WEB, DST_LEGACY_WEB, "/www/luci-static/resources/view/catq10"):
-        await run(conn, "rm -rf " + p, quiet=True)
-    await run(conn, "rm -f " + DST_APP_LINK, quiet=True)
     await run(conn, "/etc/init.d/catq10forward stop >/dev/null 2>&1; "
                     "/etc/init.d/catq10forward disable >/dev/null 2>&1", quiet=True)
     await run(conn, "/etc/init.d/catq10traffic stop >/dev/null 2>&1; "
@@ -192,10 +211,26 @@ async def rollback(conn):
                     "/etc/init.d/catq10ims disable >/dev/null 2>&1", quiet=True)
     await run(conn, "/etc/init.d/catq10sms stop >/dev/null 2>&1; "
                     "/etc/init.d/catq10sms disable >/dev/null 2>&1", quiet=True)
-    for p in (DST_API, DST_MENU, DST_FWD_LUA, DST_FWD_INIT,
-              DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
-              DST_SMS_SYNC, DST_SMS_INIT):
-        await run(conn, "rm -f " + p, quiet=True)
+
+    out, _ = await run(conn, "ls " + BACKUP_DIR, quiet=True)
+    names = set(out.split())
+    if names:
+        for p in BACKUP_PATHS:
+            name = posixpath.basename(p)
+            if name in names:
+                await run(conn, "rm -rf %s; cp -a %s/%s %s" % (p, BACKUP_DIR, name, p),
+                          quiet=True)
+        print("  已从备份恢复 %d 项（%s）" % (len(names), BACKUP_DIR))
+    else:
+        print("  无备份，删除已部署的文件")
+        for p in (DST_WEB, DST_LEGACY_WEB, "/www/luci-static/resources/view/catq10"):
+            await run(conn, "rm -rf " + p, quiet=True)
+        await run(conn, "rm -f " + DST_APP_LINK, quiet=True)
+        for p in (DST_API, DST_MENU, DST_FWD_LUA, DST_FWD_INIT,
+                  DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
+                  DST_SMS_SYNC, DST_SMS_INIT):
+            await run(conn, "rm -f " + p, quiet=True)
+
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache", quiet=True)
 
     code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/app/", quiet=True)
