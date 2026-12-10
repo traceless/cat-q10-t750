@@ -151,8 +151,9 @@ body {
   background: color-mix(in srgb, var(--cq-surface) 88%, transparent);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--cq-border);
+  margin-top: 0;
   margin-bottom: 0;
-  padding: 0 0 14px;
+  padding: 14px 0;
 }
 
 .page-pretitle {
