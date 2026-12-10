@@ -291,11 +291,41 @@ local function poll()
 		return
 	end
 
-	local max_id = st.last_id
+	-- 长短信分片合并：同号码、同时间且 ID 相邻（按 ID 升序）
+	local groups = {}
 	for _, row in ipairs(rows) do
-		if row.id > st.last_id then
-			send_all(cfg, build_text(row), "Cat Q10 短信：" .. row.phone)
-			max_id = row.id
+		local g = groups[#groups]
+		local prev = g and g[#g].id
+		if g and prev and row.id - prev == 1
+			and g[1].phone == row.phone and g[1].time == row.time then
+			g[#g + 1] = row
+		else
+			groups[#groups + 1] = { row }
+		end
+	end
+
+	local max_id = st.last_id
+	for _, g in ipairs(groups) do
+		local top = g[#g].id
+		if top > st.last_id then
+			local phone, time = g[1].phone, g[1].time
+			local content
+			if #g == 1 then
+				content = g[1].content
+			else
+				-- 分片到达顺序不固定：长分片在前、短尾片在后，同长按 ID 倒序
+				table.sort(g, function(a, b)
+					local la, lb = #(a.content or ""), #(b.content or "")
+					if la ~= lb then return la > lb end
+					return a.id > b.id
+				end)
+				local parts = {}
+				for _, seg in ipairs(g) do parts[#parts + 1] = seg.content or "" end
+				content = table.concat(parts)
+			end
+			send_all(cfg, build_text({ phone = phone, time = time, content = content }),
+				"Cat Q10 短信：" .. phone)
+			max_id = top
 		end
 	end
 	if max_id ~= st.last_id then
