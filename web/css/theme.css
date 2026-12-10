@@ -706,6 +706,14 @@ body.cq-drawer-lock {
 }
 
 @media (max-width: 991.98px) {
+  .page-header .btn-list .cq-btn-adapt {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    display: inline-grid;
+    place-items: center;
+    font-size: 15px;
+  }
   .navbar-vertical {
     position: fixed !important;
     top: 0;
