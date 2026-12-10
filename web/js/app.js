@@ -40,6 +40,31 @@
     el.classList.remove('d-none');
   }
 
+  /* ---------- 主题 ---------- */
+
+  function applyTheme(t) {
+    document.documentElement.setAttribute('data-bs-theme', t);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', t === 'dark' ? '#0b0f17' : '#f4f6fa');
+    document.querySelectorAll('.cq-theme-toggle-btn i').forEach(function (i) {
+      i.className = 'ti ' + (t === 'dark' ? 'ti-sun' : 'ti-moon');
+    });
+  }
+
+  function initTheme() {
+    let t = 'light';
+    try { t = localStorage.getItem('cq-theme') || 'light'; } catch (e) {}
+    if (t !== 'dark') t = 'light';
+    applyTheme(t);
+    document.querySelectorAll('.cq-theme-toggle-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        t = t === 'dark' ? 'light' : 'dark';
+        try { localStorage.setItem('cq-theme', t); } catch (e) {}
+        applyTheme(t);
+      });
+    });
+  }
+
   function showLogin() {
     stopPolling();
     $('app-view').classList.add('d-none');
@@ -107,7 +132,7 @@
   /* ---------- 渲染 ---------- */
 
   function kv(label, value, cls) {
-    return '<div class="col-6 col-md-4"><div class="cq-kv ' + (cls || '') + '">' +
+    return '<div class="col-6 col-md-4"><div class="cq-kv cq-kv-tile ' + (cls || '') + '">' +
       '<div class="k">' + label + '</div><div class="v">' + (value || '-') + '</div></div></div>';
   }
 
@@ -211,7 +236,7 @@
     $('neighbor-count').textContent = '共 ' + total + ' 个小区';
 
     if (!total) {
-      body.innerHTML = '<tr><td colspan="4" class="text-center text-secondary py-4">暂无邻区数据</td></tr>';
+      body.innerHTML = '<tr><td colspan="3" class="text-center text-secondary py-4">暂无邻区数据</td></tr>';
       return;
     }
 
@@ -222,7 +247,6 @@
         '<td>' + c.pci + tag + '</td>' +
         '<td>' + (c.arfcn || '-') + '</td>' +
         '<td>' + rsrp + '</td>' +
-        '<td class="text-end text-secondary small">M2</td>' +
         '</tr>';
     }).join('');
   }
@@ -1348,6 +1372,7 @@
   /* ---------- 初始化 ---------- */
 
   async function init() {
+    initTheme();
     bindNav();
     bindAT();
     $('login-form').addEventListener('submit', doLogin);

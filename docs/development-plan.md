@@ -156,6 +156,20 @@ M0（骨架 + 登录 + 仪表盘数据打通）已完成并部署到设备：
 
 > 说明：厂商 WMS 指示注册仍报错，但 `sms_handler` 可从 SIM 存储同步，短信收发已恢复正常。恢复原状可执行 `cricli ims_set_config 0 0` 并停用 `catq10ims`。
 
+### 0.9 UI 重构：亮色主题 + 布局调整（2026-12-10）
+
+参考 `luci-app-t750-webui` 的设计规范重做控制台视觉：
+
+- 设计 token：`theme.css` 改为语义变量（背景/表面/边框/文本/主色），亮色默认、`[data-bs-theme="dark"]` 覆盖深色；
+- 配色对齐插件：底 `#f4f6fa`、卡片 `#fff`、边框 `#e4e8ef`、主色 `#2563eb`；去除深蓝渐变、霓虹描边与重投影；
+- 布局：白色侧栏 244px、吸顶顶栏、卡片 14px 圆角 + 1px 边框 + `0 1px 2px` 轻阴影；卡片标题恢复正常大小写；
+- 主题切换：顶栏与登录页均提供亮/暗切换，写入 `localStorage`，首页内联脚本防闪烁；
+- 统一 `.cq-kv` 两种用法（`.cq-kv-tile` 用于仪表盘方块，行样式用于系统/流量列表）；
+- 移动端：顶栏按钮组换行、hero 圆环居中、侧栏底部信息在窄屏隐藏，修复横向溢出；
+- 修复邻区列表“操作”列残留 `M2` 占位，移除该列。
+
+> 验证：亮色/深色登录页与仪表盘均通过浏览器实测，主题切换往返正常；390px 宽度下无横向溢出。
+
 项目文件：`web/`（前端）、`device/api.lua`（后端）、`device/usr/lib/catq10/forward.lua`（转发脚本）、`device/etc/init.d/catq10forward`（服务）、`device/menu.d/` + `device/luci-static/`（LuCI 入口）、`tools/deploy.py`、`deploy.sh`、`rollback.sh`。
 
 ---

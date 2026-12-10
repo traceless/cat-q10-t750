@@ -1,9 +1,20 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-bs-theme="dark">
+<html lang="zh-CN" data-bs-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#070b14">
+  <meta name="theme-color" content="#f4f6fa">
+  <script>
+    /* 尽早应用主题，避免刷新闪烁 */
+    try {
+      var cqTheme = localStorage.getItem('cq-theme');
+      if (cqTheme === 'dark' || cqTheme === 'light') {
+        document.documentElement.setAttribute('data-bs-theme', cqTheme);
+        document.querySelector('meta[name="theme-color"]').setAttribute(
+          'content', cqTheme === 'dark' ? '#0b0f17' : '#f4f6fa');
+      }
+    } catch (e) {}
+  </script>
   <title>Cat Q10 控制台</title>
   <link rel="stylesheet" href="vendor/tabler/tabler.min.css">
   <link rel="stylesheet" href="vendor/tabler-icons/tabler-icons.min.css">
@@ -13,6 +24,9 @@
 
   <!-- 登录 -->
   <div class="page page-center d-none" id="login-view">
+    <button class="cq-theme-toggle cq-theme-toggle-btn" id="theme-toggle-login" title="切换深色 / 亮色">
+      <i class="ti ti-moon"></i>
+    </button>
     <div class="container-tight py-4">
       <div class="text-center mb-4">
         <div class="cq-logo">CQ</div>
@@ -42,7 +56,7 @@
 
   <!-- 主界面 -->
   <div class="page d-none" id="app-view">
-    <aside class="navbar navbar-vertical navbar-expand-lg" data-bs-theme="dark">
+    <aside class="navbar navbar-vertical navbar-expand-lg">
       <div class="container-fluid">
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-controls="sidebar-menu" aria-expanded="false" aria-label="切换导航">
           <span class="navbar-toggler-icon"></span>
@@ -130,6 +144,9 @@
               <div class="btn-list align-items-center">
                 <span class="badge bg-green-lt" id="badge-reg">-</span>
                 <span class="badge bg-blue-lt" id="badge-rat">-</span>
+                <button class="btn btn-outline-secondary cq-theme-toggle-btn" id="theme-toggle" title="切换深色 / 亮色">
+                  <i class="ti ti-moon"></i>
+                </button>
                 <a class="btn btn-outline-secondary" href="/cgi-bin/luci" target="_blank" rel="noopener">
                   <i class="ti ti-external-link me-1"></i>返回 LuCI
                 </a>
@@ -275,7 +292,7 @@
                   <div class="table-responsive">
                     <table class="table table-sm table-vcenter card-table">
                       <thead>
-                        <tr><th>PCI</th><th>ARFCN</th><th>RSRP</th><th class="text-end">操作</th></tr>
+                        <tr><th>PCI</th><th>ARFCN</th><th>RSRP</th></tr>
                       </thead>
                       <tbody id="neighbor-body">
                         <tr><td colspan="4" class="text-center text-secondary py-4">M1 里程碑开放</td></tr>
