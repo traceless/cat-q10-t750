@@ -147,6 +147,32 @@ async def deploy(conn, args):
         await put_file(sftp, SMS_SYNC, DST_SMS_SYNC, 0o755)
         await put_file(sftp, SMS_SYNC_LUA, DST_SMS_SYNC_LUA, 0o755)
         await put_file(sftp, SMS_INIT, DST_SMS_INIT, 0o755)
+
+        # 完整性校验：UBIFS 断电/重启可能丢写，表现为文件变成 0 字节
+        key_files = [(os.path.join(WEB_DIR, "index.html"), DST_WEB + "/index.html"),
+                     (os.path.join(WEB_DIR, "js", "core.js"), DST_WEB + "/js/core.js"),
+                     (API_LUA, DST_API)]
+        bad = []
+        for attempt in (1, 2):
+            bad = []
+            for lp, rp in key_files:
+                try:
+                    st = await sftp.stat(rp)
+                    rsize = st.size
+                except Exception:
+                    rsize = -1
+                if rsize != os.path.getsize(lp):
+                    bad.append((lp, rp))
+            if not bad:
+                break
+            print("  关键文件大小不一致，重传 %d 个" % len(bad))
+            for lp, rp in bad:
+                await sftp.put(lp, rp)
+        if bad:
+            print("  [FAIL] 上传完整性校验失败: " + ", ".join(rp for _, rp in bad))
+            return False
+    # 落盘，避免异常重启后 overlay 丢写
+    await run(conn, "sync", quiet=True)
     print("  后端与 LuCI 入口已上传")
     await run(conn, "ln -sfn %s %s" % (DST_WEB, DST_APP_LINK), quiet=True)
     await run(conn, "rm -rf " + DST_LEGACY_WEB, quiet=True)

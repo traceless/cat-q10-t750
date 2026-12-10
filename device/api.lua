@@ -1259,16 +1259,8 @@ if m == "sms" then
 			}
 		end
 	end
-		-- AT fallback
-		if #list == 0 then
-			local ml = cricli("get_msg_list")
-			for line in ml:gmatch("[^\r\n]+") do
-				local idx, dt, phone, content = line:match("^%s*(%d+)%s+(%d%d%d%d/%d%d/%d%d %d%d:%d%d)%s+(%S+)%s+(.*)$")
-				if idx then
-					list[#list + 1] = { id = "at" .. idx, phone = phone, datetime = dt, read = true, content = content }
-				end
-			end
-		end
+		-- 说明：这里只读本地库。modem 的 get_msg_list 由 sms_sync.lua 低频同步，
+		-- 页面 20 秒轮询若直接查 modem，会把厂商 WMS 打挂（error 2）
 		-- 长短信分片合并：同号码、同时间且 ID 相邻的分片拼为一条
 	local groups = {}
 	for i = 1, #list do
@@ -1319,6 +1311,27 @@ if m == "sms" then
 	end
 
 	out({ ok = true, messages = merged, unread = unread })
+	return
+end
+
+-- 手动触发 SIM 短信同步（限频 20 秒），结果写入 smsDB.db
+if m == "sms_sync" then
+	local LAST = "/tmp/cq10_sms_last"
+	local f = io.open(LAST, "r")
+	local last = f and tonumber(f:read("*l") or "") or nil
+	if f then f:close() end
+	local now = os.time()
+	if last and now - last < 20 then
+		out({ ok = true, skipped = true })
+		return
+	end
+	local w = io.open(LAST, "w")
+	if w then w:write(tostring(now)) w:close() end
+	sh("/usr/bin/lua /usr/lib/catq10/sms_sync.lua", 25)
+	local ok = true
+	local res = cricli("sms_capacity")
+	if tonumber(res:match("error:%s*(%d+)")) ~= 0 then ok = false end
+	out({ ok = ok, message = ok and "已同步" or "modem 短信服务未就绪，请稍后重试" })
 	return
 end
 

@@ -26,6 +26,11 @@ local function sql(query)
 	return sh("sqlite3 " .. shq(DB) .. " " .. shq(query)):gsub("%s+", "")
 end
 
+-- 异常重启后 /data 上的库可能丢失，先确保表存在
+sql("CREATE TABLE IF NOT EXISTS sms(" ..
+	"ID INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL," ..
+	"PHONE TEXT NOT NULL, DATETIME TEXT NOT NULL, READ INT2 NOT NULL, CONTENT TEXT);")
+
 local raw = sh(CRICLI .. " get_msg_list")
 for line in raw:gmatch("[^\r\n]+") do
 	local idx, dt, from, content = line:match(

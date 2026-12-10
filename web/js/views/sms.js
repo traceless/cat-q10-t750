@@ -316,7 +316,13 @@
 
   function bind() {
     $('sms-send').addEventListener('click', sendSms);
-    $('sms-refresh').addEventListener('click', loadSms);
+    $('sms-refresh').addEventListener('click', async function () {
+      try {
+        const r = await CQAPI.smsSync();
+        if (r && r.ok === false) toast(r.message || '同步失败', 'warning');
+      } catch (e) { toast((e && e.message) || '同步失败', 'danger'); }
+      await loadSms();
+    });
     $('fwd-save').addEventListener('click', saveForward);
     $('fwd-test').addEventListener('click', testForward);
     $('fwd-add').addEventListener('click', function () { openFwdModal(null); });
@@ -383,7 +389,6 @@
     loadSms(); loadForward();
     if (!smsTimer) smsTimer = setInterval(loadSms, 20000);
   }
-
   function hide() {
     if (smsTimer) { clearInterval(smsTimer); smsTimer = null; }
   }

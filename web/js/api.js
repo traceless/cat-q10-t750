@@ -109,6 +109,10 @@
       return request('sms');
     },
 
+    smsSync: function () {
+      return request('sms_sync');
+    },
+
     smsSend: function (payload) {
       return request('sms_send', { method: 'POST', body: payload });
     },
