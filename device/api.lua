@@ -169,24 +169,19 @@ local function parse_ecell()
 	}
 end
 
--- 解析 cricli ca 的主/辅载波表；无有效行时返回空表
+-- 解析 cricli get_ca_meas 的 NR 载波测量表（PCC + 可选 SCC1..SCCn）
 local function parse_ca()
-	local raw = cricli("ca")
+	local raw = cricli("get_ca_meas")
 	local list = {}
-	for line in raw:gmatch("[^\r\n]+") do
-		local role = line:match("^%s*(PCELL)%s+") or line:match("^%s*(SCELL)%s+")
-		local pci, arfcn, rest = line:match("^%s*%a+%s+(%d+)%s+(%d+)%s+(.+)$")
-		if role and pci and arfcn then
-			local rat = rest:find("NR5G", 1, true) and "NR5G" or "LTE"
-			local band = tonumber(rest:match("Band%s+(%d+)"))
-			local bw = tonumber(rest:match("([%d%.]+)%s*MHz"))
-			if tonumber(arfcn) > 0 or tonumber(pci) > 0 then
-				list[#list + 1] = {
-					role = role, rat = rat, band = band,
-					pci = tonumber(pci), arfcn = tonumber(arfcn), bw = bw
-				}
-			end
-		end
+	for role, pl, rank, brsrp in raw:gmatch(
+		"([%a]+%d*)%s*%-%s*path_loss:%s*(%-?%d+)%s*dbm%s*,%s*(%d+)%s*rank%s*,%s*brsrp:%s*(%-?%d+)%s*%a*%s*,") do
+		local low = role:lower()
+		list[#list + 1] = {
+			role = (low == "pcc") and "PCELL" or role:upper(),
+			rsrp = tonumber(brsrp),
+			rank = tonumber(rank),
+			path_loss = tonumber(pl)
+		}
 	end
 	return list
 end
@@ -220,6 +215,17 @@ local function build_status()
 		or tonum(band_raw:match("LTE%s+E-?UTRAN Band%s+(%d+)"))
 	local bw = band_raw:match("NR5G%s+(%d+%s*MHz)") or band_raw:match("LTE%s+([%d%.]+%s*MHz)")
 	bw = bw and trim(bw) or nil
+
+	-- get_ca_meas 只给 RSRP/rank，频段与 ARFCN 由主载波信息补齐
+	for _, c in ipairs(ca_list) do
+		if c.role == "PCELL" then
+			c.band = band
+			c.bw = bw and tonum(bw:match("([%d%.]+)"))
+			c.pci = pci
+			c.arfcn = arfcn
+			c.rat = rat ~= "" and rat or nil
+		end
+	end
 
 	local att = cricli("attach_state")
 	local cs = trim(att:match("CS State:%s*([^\r\n]+)") or "")
@@ -291,7 +297,7 @@ local function build_status()
 		},
 		neighbor_count = cell and cell.neighbors or nil,
 		cells = (cell and cell.list) or {},
-		ca = { count = #ca_list, list = ca_list },
+		ca = { count = #ca_list, scc = math.max(0, #ca_list - 1), list = ca_list },
 		uptime = up,
 		load = load,
 		mem = { total = mem_total, available = mem_avail },

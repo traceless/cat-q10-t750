@@ -114,21 +114,24 @@
     const badge = $('ca-badge');
     if (!list.length) {
       if (badge) badge.textContent = '单载波';
-      body.innerHTML = '<tr><td colspan="5" class="text-center text-secondary py-4">暂无载波数据</td></tr>';
+      body.innerHTML = '<tr><td colspan="6" class="text-center text-secondary py-4">暂无载波数据</td></tr>';
       return;
     }
     if (badge) badge.textContent = list.length > 1 ? (list.length + 'CC 聚合') : '单载波';
     body.innerHTML = list.map(function (c) {
       const role = c.role === 'PCELL'
         ? '<span class="badge bg-green-lt">主载波</span>'
-        : '<span class="badge bg-blue-lt">辅载波</span>';
-      const b = (c.band === null || c.band === undefined) ? '-' : c.band;
+        : '<span class="badge bg-blue-lt">' + (c.role === 'SCC1' ? '辅载波 1' : c.role) + '</span>';
+      const bandTxt = c.band
+        ? ((c.rat === 'LTE' ? 'B' : 'n') + c.band)
+        : '<span class="text-secondary">待确认</span>';
       return '<tr>' +
         '<td>' + role + '</td>' +
-        '<td>' + (c.rat === 'LTE' ? 'B' : 'n') + b + '</td>' +
+        '<td>' + bandTxt + '</td>' +
         '<td>' + (c.pci || '-') + '</td>' +
         '<td>' + (c.arfcn || '-') + '</td>' +
         '<td>' + (c.bw ? c.bw + ' MHz' : '-') + '</td>' +
+        '<td>' + (c.rsrp ? c.rsrp + ' dBm' : '-') + '</td>' +
         '</tr>';
     }).join('');
   }
