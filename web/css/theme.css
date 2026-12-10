@@ -430,6 +430,10 @@ body {
   gap: 10px;
 }
 
+.cq-btn-grid.cq-btn-grid-wide {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+
 .cq-btn-grid .btn {
   padding: 9px 8px;
   font-weight: 500;

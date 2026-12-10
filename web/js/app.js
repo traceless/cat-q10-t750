@@ -4,6 +4,8 @@
 
   const $ = function (id) { return document.getElementById(id); };
   let polling = null;
+  let dashTrafficTimer = null;
+  let lastNetSample = null;
   let inFlight = false;
   let currentView = 'dashboard';
   let lastCells = [];
@@ -111,6 +113,7 @@
     $('login-view').classList.add('d-none');
     $('app-view').classList.remove('d-none');
     loadStatus();
+    loadDashTraffic();
     startPolling();
   }
 
@@ -120,10 +123,36 @@
       if (document.hidden || inFlight) return;
       loadStatus();
     }, 3000);
+    dashTrafficTimer = setInterval(loadDashTraffic, 60000);
   }
 
   function stopPolling() {
     if (polling) { clearInterval(polling); polling = null; }
+    if (dashTrafficTimer) { clearInterval(dashTrafficTimer); dashTrafficTimer = null; }
+  }
+
+  async function loadDashTraffic() {
+    try {
+      const r = await CQAPI.traffic();
+      const used = Number(r.month_used) || 0;
+      const quota = Number(r.quota_bytes) || 0;
+      $('dash-month').textContent = fmtGB(used);
+      $('dash-day').textContent = fmtGB(r.day_used);
+      const bar = $('dash-quota-bar');
+      if (quota > 0) {
+        const pct = Math.min(100, Math.round(used / quota * 100));
+        bar.style.width = pct + '%';
+        bar.className = 'progress-bar' + (used >= quota ? ' bg-danger' : (pct >= 90 ? ' bg-warning' : ''));
+        $('dash-quota-text').textContent = '已用 ' + pct + '% · 剩余 ' +
+          fmtGB(Math.max(0, quota - used)) + ' / 共 ' + fmtGB(quota);
+      } else {
+        bar.style.width = '0%';
+        bar.className = 'progress-bar';
+        $('dash-quota-text').textContent = '未设置月度限额';
+      }
+    } catch (e) {
+      $('dash-quota-text').textContent = (e && e.message) || '流量读取失败';
+    }
   }
 
   /* ---------- 格式化 ---------- */
@@ -147,6 +176,23 @@
     return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
   }
 
+  function updateRates(net) {
+    const tx = Number(net.tx);
+    const rx = Number(net.rx);
+    if (!isFinite(tx) || !isFinite(rx)) return;
+    const now = Date.now();
+    if (lastNetSample) {
+      const dt = (now - lastNetSample.ts) / 1000;
+      if (dt >= 1) {
+        const down = Math.max(0, rx - lastNetSample.rx) / dt;
+        const up = Math.max(0, tx - lastNetSample.tx) / dt;
+        $('rate-down').textContent = fmtBytes(down) + '/s';
+        $('rate-up').textContent = fmtBytes(up) + '/s';
+      }
+    }
+    lastNetSample = { ts: now, tx: tx, rx: rx };
+  }
+
   function quality(rsrp) {
     if (rsrp === null || rsrp === undefined) return { label: '未知', bars: 0, cls: '' };
     if (rsrp >= -85) return { label: '强', bars: 5, cls: 'good' };
@@ -165,11 +211,6 @@
   }
 
   /* ---------- 渲染 ---------- */
-
-  function kv(label, value, cls) {
-    return '<div class="col-6 col-md-4"><div class="cq-kv cq-kv-tile ' + (cls || '') + '">' +
-      '<div class="k">' + label + '</div><div class="v">' + (value || '-') + '</div></div></div>';
-  }
 
   function render(d) {
     lastStatus = d;
@@ -198,17 +239,8 @@
       sim.operator ? (sim.operator + (sim.mccmnc ? ' (' + sim.mccmnc + ')' : '')) : '未知运营商',
       ratText,
       cell.band ? ('n' + cell.band) : '',
-      cell.pci ? ('PCI ' + cell.pci) : '',
-      cell.arfcn ? ('ARFCN ' + cell.arfcn) : ''
+      cell.bw || ''
     ].filter(Boolean).join(' · ');
-
-    $('hero-kv').innerHTML =
-      kv('工作频段', cell.band ? ('NR n' + cell.band) : '-') +
-      kv('带宽', cell.bw || '-') +
-      kv('服务 PCI', cell.pci || '-') +
-      kv('ARFCN', cell.arfcn || '-') +
-      kv('IPv4', net.ipv4 || '-') +
-      kv('温度 / 电量', (temp.soc !== undefined ? temp.soc + '°C' : '-') + ' / ' + (bat.capacity !== undefined ? bat.capacity + '%' : '-'));
 
     const q = quality(rsrp);
     const ring = $('rsrp-ring');
@@ -228,25 +260,14 @@
     $('snr-desc').textContent = snrQuality(snr);
     $('uptime-val').textContent = fmtUptime(d.uptime);
     $('load-val').textContent = '负载 ' + (d.load || '-');
-    $('sw-val').textContent = dev.sw || '-';
-    $('kernel-val').textContent = '内核 ' + (dev.kernel || '-');
-
-    const chips = [];
-    if (cell.band) chips.push('<span class="cq-chip nr">NR n' + cell.band + (cell.bw ? ' · ' + cell.bw : '') + '</span>');
-    if (cell.rat && cell.band) chips.push('<span class="cq-chip">' + ratText + '</span>');
-    $('serving-bands').innerHTML = chips.length ? chips.join('') : '<span class="text-secondary">-</span>';
-
-    $('cell-kv').innerHTML =
-      kv('PCI', cell.pci || '-') +
-      kv('ARFCN', cell.arfcn || '-') +
-      kv('TAC', cell.tac || '-') +
-      kv('制式', ratText) +
-      kv('邻区数量', (d.neighbor_count !== undefined ? d.neighbor_count : '-')) +
-      kv('流量', fmtBytes(net.tx) + ' ↑ / ' + fmtBytes(net.rx) + ' ↓');
+    $('dash-temp').textContent = (temp.soc !== undefined) ? temp.soc : '-';
+    $('dash-batt').textContent = (bat.capacity !== undefined) ? bat.capacity : '-';
+    $('dash-batt-state').textContent = bat.status || '-';
+    $('dash-ipv4').textContent = net.ipv4 || '-';
+    updateRates(net);
 
     $('side-kernel').textContent = dev.kernel || '-';
 
-    renderNeighbors(d.cells || []);
     lastCells = d.cells || [];
     if (currentView === 'band') renderCellLocks(lastCells);
 
@@ -262,28 +283,6 @@
 
     $('updated-at').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false });
     showError('');
-  }
-
-  function renderNeighbors(cells) {
-    const body = $('neighbor-body');
-    if (!body) return;
-    const total = cells.length;
-    $('neighbor-count').textContent = '共 ' + total + ' 个小区';
-
-    if (!total) {
-      body.innerHTML = '<tr><td colspan="3" class="text-center text-secondary py-4">暂无邻区数据</td></tr>';
-      return;
-    }
-
-    body.innerHTML = cells.map(function (c) {
-      const tag = c.serving ? ' <span class="badge bg-green-lt">服务</span>' : '';
-      const rsrp = (c.rsrp === null || c.rsrp === undefined) ? '-' : (c.rsrp + ' dBm');
-      return '<tr>' +
-        '<td>' + c.pci + tag + '</td>' +
-        '<td>' + (c.arfcn || '-') + '</td>' +
-        '<td>' + rsrp + '</td>' +
-        '</tr>';
-    }).join('');
   }
 
   /* ---------- 视图切换 ---------- */
@@ -315,6 +314,7 @@
     if (title) title.textContent = t[0];
     if (pretitle) pretitle.textContent = t[1];
 
+    if (name === 'dashboard') loadDashTraffic();
     if (name === 'band') { loadBands(); renderCellLocks(lastCells); }
     if (name === 'wifi') loadWifi();
     if (name === 'sms') {
@@ -1415,8 +1415,17 @@
     $('rat-lte').addEventListener('click', function () { changeRat('lte'); });
     $('rat-nr').addEventListener('click', function () { changeRat('nr'); });
     $('rat-both').addEventListener('click', function () { changeRat('both'); });
-    $('cell-unlock').addEventListener('click', unlockCell);
     $('cell-unlock2').addEventListener('click', unlockCell);
+    $('quick-reboot').addEventListener('click', async function () {
+      const ok = await confirmDialog('重启设备', '设备将断开网络并重启，约 30–60 秒后恢复。确定继续？', '重启');
+      if (!ok) return;
+      try {
+        await CQAPI.reboot();
+        toast('设备正在重启', 'dark');
+      } catch (e) {
+        toast((e && e.message) || '重启命令失败', 'danger');
+      }
+    });
     $('keep-btn').addEventListener('click', keepConfig);
     $('revert-btn').addEventListener('click', revertConfig);
 
