@@ -76,7 +76,8 @@
   }
 
   async function resetTraffic() {
-    if (!confirm('确定重置流量统计？累计值归零，套餐周期从当前时间重新计算。')) return;
+    const ok = await confirmDialog('重置流量统计', '累计值将归零，套餐周期从当前时间重新计算。确定继续？', '重置');
+    if (!ok) return;
     try {
       await CQAPI.trafficReset();
       toast('流量统计已重置', 'success');
