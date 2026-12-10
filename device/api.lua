@@ -1374,7 +1374,7 @@ if m == "sms_delete" then
 	local id = tostring(req_body.id or "")
 	local at_idx = id:match("^at(%d+)$")
 	if at_idx then
-		local res = cricli("del_sms " .. (tonumber(at_idx) - 1))
+		local res = cricli("del_sms " .. tonumber(at_idx))
 		local err = tonumber(res:match("error:%s*(%d+)"))
 		if err ~= 0 then fail("删除 SIM 短信失败", 500) return end
 		out({ ok = true })
@@ -2207,21 +2207,59 @@ end
 
 if m == "status" then
 	local ts, body = cache_read("status")
-	if ts and os.time() - ts < 1 then
+	if ts and os.time() - ts < 2 then
 		out_raw(body)
 		return
 	end
+
+	-- 单飞：同一时刻只放一个请求去读 modem，其余请求直接复用旧缓存，
+	-- 避免多标签页 / 多客户端同时轮询把 AT、CRI 通道打满
+	local LOCK = "/tmp/cq10_status.lock"
+	local got = false
+	for i = 1, 40 do
+		local r = os.execute("mkdir " .. LOCK .. " 2>/dev/null")
+		if r == 0 or r == true then
+			got = true
+			break
+		end
+		if body then
+			out_raw(body)
+			return
+		end
+		-- 清理异常退出残留的锁（超过 30 秒）
+		if i % 20 == 0 then
+			local p = io.popen("stat -c %Y " .. LOCK .. " 2>/dev/null")
+			local mt = p and tonumber(p:read("*l") or "") or nil
+			if p then p:close() end
+			if mt and os.time() - mt > 30 then
+				os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+			end
+		end
+		os.execute("sleep 0.05")
+	end
+	if got then
+		local ok, res = pcall(build_status)
+		os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+		if ok and type(res) == "table" then
+			local js = jsonc.stringify(res)
+			cache_write("status", js)
+			out_raw(js)
+			return
+		end
+		local _, last = cache_read("status")
+		if last then
+			out_raw(last)
+			return
+		end
+		fail("读取设备状态失败: " .. tostring(res), 500)
+		return
+	end
+	-- 完全没有缓存且迟迟抢不到锁：退化为直接构建，避免页面空白
 	local ok, res = pcall(build_status)
 	if ok and type(res) == "table" then
 		local js = jsonc.stringify(res)
 		cache_write("status", js)
 		out_raw(js)
-		return
-	end
-	-- 构建失败（modem 超时等）时退回上次缓存，避免页面整块空白
-	local _, last = cache_read("status")
-	if last then
-		out_raw(last)
 		return
 	end
 	fail("读取设备状态失败: " .. tostring(res), 500)

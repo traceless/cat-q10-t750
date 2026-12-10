@@ -23,6 +23,7 @@ TRAFFIC_DAEMON = os.path.join(ROOT, "device", "usr", "lib", "catq10", "traffic_d
 TRAFFIC_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10traffic")
 IMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10ims")
 SMS_SYNC = os.path.join(ROOT, "device", "usr", "lib", "catq10", "sms_sync.sh")
+SMS_SYNC_LUA = os.path.join(ROOT, "device", "usr", "lib", "catq10", "sms_sync.lua")
 SMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10sms")
 
 DST_WEB = "/www_app"
@@ -38,13 +39,14 @@ DST_TRAFFIC_DAEMON = "/usr/lib/catq10/traffic_daemon.lua"
 DST_TRAFFIC_INIT = "/etc/init.d/catq10traffic"
 DST_IMS_INIT = "/etc/init.d/catq10ims"
 DST_SMS_SYNC = "/usr/lib/catq10/sms_sync.sh"
+DST_SMS_SYNC_LUA = "/usr/lib/catq10/sms_sync.lua"
 DST_SMS_INIT = "/etc/init.d/catq10sms"
 
 # 部署前备份，回滚时优先从备份恢复
 BACKUP_DIR = "/data/catq10/backup/last"
 BACKUP_PATHS = [DST_WEB, DST_API, DST_MENU, DST_VIEW, DST_FWD_LUA, DST_FWD_INIT,
                 DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
-                DST_SMS_SYNC, DST_SMS_INIT]
+                DST_SMS_SYNC, DST_SMS_SYNC_LUA, DST_SMS_INIT]
 
 
 async def ensure_dir(sftp, path):
@@ -143,6 +145,7 @@ async def deploy(conn, args):
         await put_file(sftp, TRAFFIC_INIT, DST_TRAFFIC_INIT, 0o755)
         await put_file(sftp, IMS_INIT, DST_IMS_INIT, 0o755)
         await put_file(sftp, SMS_SYNC, DST_SMS_SYNC, 0o755)
+        await put_file(sftp, SMS_SYNC_LUA, DST_SMS_SYNC_LUA, 0o755)
         await put_file(sftp, SMS_INIT, DST_SMS_INIT, 0o755)
     print("  后端与 LuCI 入口已上传")
     await run(conn, "ln -sfn %s %s" % (DST_WEB, DST_APP_LINK), quiet=True)
