@@ -217,6 +217,56 @@ body {
   font-size: 13px;
 }
 
+.cq-speed-group {
+  display: flex;
+  gap: 8px;
+}
+
+.cq-speed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--cq-border);
+  border-radius: 10px;
+  background: var(--cq-surface-subtle);
+  min-width: 118px;
+}
+
+.cq-speed-ic {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  color: var(--cq-accent);
+  background: var(--cq-accent-tint);
+}
+
+.cq-speed-ic.up {
+  color: var(--cq-success);
+  background: var(--cq-surface-muted);
+}
+
+.cq-speed-txt {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.cq-speed-k {
+  font-size: 11px;
+  color: var(--cq-text-3);
+}
+
+.cq-speed-v {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .cq-logo {
   width: 48px;
   height: 48px;

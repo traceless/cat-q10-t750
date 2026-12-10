@@ -190,9 +190,21 @@
                   </div>
                   <div class="cq-hero-meta" id="hero-meta">正在读取设备信息…</div>
                   <div class="ms-auto d-flex align-items-center gap-3">
-                    <div class="text-end">
-                      <div class="text-secondary small">下行 / 上行</div>
-                      <div class="fw-bold"><span id="rate-down">-</span> / <span id="rate-up">-</span></div>
+                    <div class="cq-speed-group">
+                      <div class="cq-speed">
+                        <span class="cq-speed-ic"><i class="ti ti-arrow-down"></i></span>
+                        <div class="cq-speed-txt">
+                          <span class="cq-speed-k">下行</span>
+                          <span class="cq-speed-v" id="rate-down">-</span>
+                        </div>
+                      </div>
+                      <div class="cq-speed">
+                        <span class="cq-speed-ic up"><i class="ti ti-arrow-up"></i></span>
+                        <div class="cq-speed-txt">
+                          <span class="cq-speed-k">上行</span>
+                          <span class="cq-speed-v" id="rate-up">-</span>
+                        </div>
+                      </div>
                     </div>
                     <button class="btn btn-outline-secondary cq-icon-btn" id="refresh-btn" title="刷新">
                       <i class="ti ti-refresh"></i>
