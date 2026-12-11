@@ -177,9 +177,14 @@ function M.build()
 	end
 	local tx, rx = wstats:match("bytes:%s*%(%s*(%d+)%s*/%s*(%d+)%s*%)")
 
-	-- 客户端转发的下行/上行实时计数在 rndis0；ccmni 计数由 modem 周期性汇总
-	local rd_rx = util.tonum(util.rf("/sys/class/net/rndis0/statistics/rx_bytes"))
-	local rd_tx = util.tonum(util.rf("/sys/class/net/rndis0/statistics/tx_bytes"))
+	-- LAN 侧实时计数：下行 = 各 LAN 口 tx 之和（设备发给客户端），
+	-- 上行 = rx 之和；USB(rndis0)、WiFi(muap0/uap0)、有线(eth0) 一并计入
+	local LAN_IFS = { "eth0", "rndis0", "muap0", "uap0" }
+	local lan_down, lan_up = 0, 0
+	for _, ifn in ipairs(LAN_IFS) do
+		lan_down = lan_down + (util.tonum(util.rf("/sys/class/net/" .. ifn .. "/statistics/tx_bytes")) or 0)
+		lan_up = lan_up + (util.tonum(util.rf("/sys/class/net/" .. ifn .. "/statistics/rx_bytes")) or 0)
+	end
 	local net_ts = math.floor((tonumber(util.rf("/proc/uptime"):match("^(%S+)")) or 0) * 1000)
 
 	local wconf = slow.wc or ""
@@ -244,8 +249,8 @@ function M.build()
 			dns2 = dns2,
 			tx = util.tonum(tx),
 			rx = util.tonum(rx),
-			rd_tx = rd_tx,
-			rd_rx = rd_rx,
+			lan_down = lan_down,
+			lan_up = lan_up,
 			ts = net_ts
 		},
 		neighbor_count = cell and cell.neighbors or nil,

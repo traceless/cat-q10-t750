@@ -187,19 +187,19 @@
     return Math.round(n / 1024) + ' KB';
   }
 
-  // 转发（客户端）流量的实时计数在 rndis0；ccmni/wwan_stats 由 modem 周期性汇总，
-  // 窗口内经常没变化。只要 rndis0 有增量就优先用它，避免低速时恒显示 0。
-  let lastRndisTs = 0;
+  // 客户端流量按 br-lan 全部端口汇总：USB(rndis0)、WiFi(muap0/uap0)、有线(eth0)。
+  // ccmni/wwan_stats 由 modem 周期性汇总，窗口内经常没变化，只作兜底。
+  let lastLanTs = 0;
 
   function pickDelta(cur, prev, rcur, rprev, now) {
     const d = Math.max(0, cur - prev);
     const rd = Math.max(0, rcur - rprev);
     if (rd > 0) {
-      lastRndisTs = now;
+      lastLanTs = now;
       return rd;
     }
     // ccmni 会在转发结束后补报累计字节，这段时间内不采信它的跳变
-    if (now - lastRndisTs < 6000) return 0;
+    if (now - lastLanTs < 6000) return 0;
     return d;
   }
 
@@ -207,14 +207,14 @@
     const tx = Number(net.tx);
     const rx = Number(net.rx);
     if (!isFinite(tx) || !isFinite(rx)) return;
-    const rtx = isFinite(Number(net.rd_tx)) ? Number(net.rd_tx) : 0;
-    const rrx = isFinite(Number(net.rd_rx)) ? Number(net.rd_rx) : 0;
+    const ld = isFinite(Number(net.lan_down)) ? Number(net.lan_down) : 0;
+    const lu = isFinite(Number(net.lan_up)) ? Number(net.lan_up) : 0;
     const ts = isFinite(Number(net.ts)) && Number(net.ts) > 0 ? Number(net.ts) : Date.now();
     if (lastNetSample) {
       const dt = (ts - lastNetSample.ts) / 1000;
       if (dt >= 1) {
-        const down = pickDelta(rx, lastNetSample.rx, rtx, lastNetSample.rtx, ts) / dt;
-        const up = pickDelta(tx, lastNetSample.tx, rrx, lastNetSample.rrx, ts) / dt;
+        const down = pickDelta(rx, lastNetSample.rx, ld, lastNetSample.ld, ts) / dt;
+        const up = pickDelta(tx, lastNetSample.tx, lu, lastNetSample.lu, ts) / dt;
         $('rate-down').textContent = fmtBytes(down) + '/s';
         $('rate-up').textContent = fmtBytes(up) + '/s';
       }
@@ -224,7 +224,7 @@
         if (!document.hidden) loadStatus();
       }, 3200);
     }
-    lastNetSample = { ts: ts, tx: tx, rx: rx, rtx: rtx, rrx: rrx };
+    lastNetSample = { ts: ts, tx: tx, rx: rx, ld: ld, lu: lu };
   }
 
   function quality(rsrp) {
