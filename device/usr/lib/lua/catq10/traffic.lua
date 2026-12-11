@@ -126,6 +126,41 @@ function M.save_state(st)
 	end
 end
 
+-- 采样心跳写 /tmp（内存），不磨损 flash；页面用它判断采样是否存活
+M.HB = "/tmp/cq10_traffic_hb"
+
+function M.heartbeat()
+	writefile(M.HB, tostring(os.time()))
+end
+
+-- 落盘节流：/data 上是 flash，每 60 秒写一次没有意义。
+-- 结构变化（周期/日期/接口/断网状态）立即写，用量每涨 10MB 或每 10 分钟写一次。
+local SAVE_BYTES = 10 * MB
+local SAVE_SECS = 600
+
+function M.maybe_save(st, cfg, now)
+	now = now or os.time()
+	local used = tonum(st.month_used, 0)
+	local dirty = (not st.saved_at)
+		or st.cycle ~= st.saved_cycle
+		or st.day ~= st.saved_day
+		or st.iface ~= st.saved_iface
+		or (st.cutoff == true) ~= (st.saved_cutoff == true)
+		or (st.over == true) ~= (st.saved_over == true)
+		or (used - tonum(st.saved_used, 0)) >= SAVE_BYTES
+		or (now - tonum(st.saved_at, 0)) >= SAVE_SECS
+	if not dirty then return false end
+	st.saved_at = now
+	st.saved_used = used
+	st.saved_cycle = st.cycle
+	st.saved_day = st.day
+	st.saved_iface = st.iface
+	st.saved_cutoff = st.cutoff == true
+	st.saved_over = st.over == true
+	M.save_state(st)
+	return true
+end
+
 -- ---------------------------------------------------------------- counters
 
 local function counters(dev)
@@ -304,7 +339,16 @@ end
 
 function M.usage(cfg, st)
 	local quota_bytes = (tonum(cfg.quota_mb, 0)) * MB
-	local month_used = tonum(st.month_used, 0)
+	-- 落盘有节流，页面按当前计数补齐尚未写盘的增量，避免限额显示滞后
+	local live = 0
+	if st.iface and st.iface ~= "" then
+		local cur = counters(st.iface)
+		local raw = tonum(st.raw_total, 0)
+		if cur and raw > 0 and cur >= raw then live = cur - raw end
+	end
+	local month_used = tonum(st.month_used, 0) + live
+	-- 采样存活时间以心跳为准，落盘时间可能落后 10 分钟
+	local seen = math.max(tonum(st.updated, 0), tonum(readfile(M.HB) or "", 0))
 	return {
 		ok = true,
 		enabled = cfg.enabled,
@@ -312,16 +356,16 @@ function M.usage(cfg, st)
 		billing_day = cfg.billing_day,
 		cutoff_enabled = cfg.cutoff,
 		sample = cfg.sample,
-		used_total = tonum(st.total, 0),
+		used_total = tonum(st.total, 0) + live,
 		month_used = month_used,
-		day_used = tonum(st.day_used, 0),
+		day_used = tonum(st.day_used, 0) + live,
 		quota_bytes = quota_bytes,
 		iface = st.iface or "",
-		updated = tonum(st.updated, 0),
+		updated = seen,
 		cycle = st.cycle or "",
 		over = cfg.enabled and quota_bytes > 0 and month_used >= quota_bytes,
 		cutoff_active = st.cutoff == true,
-		stale = (os.time() - tonum(st.updated, 0)) > cfg.sample * 3,
+		stale = (os.time() - seen) > cfg.sample * 3,
 	}
 end
 

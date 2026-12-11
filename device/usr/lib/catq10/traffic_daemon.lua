@@ -19,7 +19,7 @@ while true do
 			local s = T.load_state()
 			T.sample(cfg, s)
 			T.evaluate(cfg, s)
-			T.save_state(s)
+			T.maybe_save(s, cfg)
 			return s
 		end)
 		T.unlock()
@@ -27,5 +27,6 @@ while true do
 			os.execute("logger -t catq10-traffic 'sample failed'")
 		end
 	end
+	T.heartbeat()
 	sleep(cfg.sample)
 end

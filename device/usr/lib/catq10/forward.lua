@@ -213,9 +213,30 @@ local function load_state()
 	return st
 end
 
+-- 状态未变化就不写 /data：本脚本每 30 秒一轮，无条件写会持续磨损 flash
+local function state_key(st)
+	local parts = { tostring(st.last_id), tostring(st.last_ts) }
+	local list = type(st.pending) == "table" and st.pending or {}
+	for _, it in ipairs(list) do
+		local sent = {}
+		for k, v in pairs(type(it.sent) == "table" and it.sent or {}) do
+			if v then sent[#sent + 1] = k end
+		end
+		table.sort(sent)
+		parts[#parts + 1] = tostring(it.id) .. ":" .. tostring(it.tries) ..
+			":" .. table.concat(sent, ",")
+	end
+	return table.concat(parts, "|")
+end
+
 local function save_state(st)
+	local okp, old = pcall(jsonc.parse, rf(STATE_FILE) or "")
+	if okp and type(old) == "table" and state_key(old) == state_key(st) then
+		return false
+	end
 	local f = io.open(STATE_FILE, "w")
 	if f then f:write(jsonc.stringify(st)); f:close() end
+	return true
 end
 
 local FWD_TYPE_NAME = { dingtalk = "钉钉", feishu = "飞书", email = "邮件" }
