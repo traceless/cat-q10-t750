@@ -135,9 +135,9 @@ end
 
 -- 落盘节流：/data 上是 flash，每 60 秒写一次没有意义。
 -- 结构变化（周期/日期/接口/断网状态）立即写；用量每涨 200MB 才写，
--- 且两次写入至少间隔 2 分钟，避免高速下载时频繁写盘；最长 10 分钟强制落一次。
+-- 且两次写入至少间隔 2 分钟，避免高速下载时频繁写盘；最长 20 分钟强制落一次。
 local SAVE_BYTES = 200 * MB
-local SAVE_SECS = 600
+local SAVE_SECS = 1200
 local SAVE_MIN_SECS = 120
 
 function M.maybe_save(st, cfg, now)
