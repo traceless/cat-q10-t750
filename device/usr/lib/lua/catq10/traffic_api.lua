@@ -20,16 +20,9 @@ function M.traffic()
 		return
 	end
 	local cfg = traffic.config()
-	local st
-	if traffic.lock(3000) then
-		st = traffic.load_state()
-		traffic.sample(cfg, st)
-		traffic.evaluate(cfg, st)
-		traffic.save_state(st)
-		traffic.unlock()
-	else
-		st = traffic.load_state()
-	end
+	-- 采样、配额核算与断网判定都由 catq10-traffic 守护进程完成，
+	-- 这里只读状态，避免接口调用时重复采样、重复检查 iptables
+	local st = traffic.load_state()
 	local data = traffic.usage(cfg, st)
 	local js = jsonc.stringify(data)
 	util.cache_write("traffic", js)
