@@ -114,10 +114,11 @@ M0（骨架 + 登录 + 仪表盘数据打通）已完成并部署到设备：
 | 能力 | 实现与验证 |
 |---|---|
 | 流量统计 + 月度限额 | 新增 `catq10.traffic` 库、`catq10traffic` 采样守护、流量页；统计 `ccmni*`，支持额度、账单日、采样间隔、超限 iptables 断网（独立链 `CQ10_QUOTA`）。已实测本月/今日/累计与设置保存 |
-| 短信中心（SMSC） | `smsc` / `smsc_set`，读取 `AT+CSCA?`，写入后回读校验；已实测当前号码 `<已隐去>` |
+| 短信中心（SMSC） | `smsc` / `smsc_set`，读取 `AT+CSCA?`，写入后回读校验；实测可正确读取与写入（具体号码已隐去） |
 | SMS AT 发送 | `sms_send` 优先走 AT 文本模式（自动 GSM/UCS2），失败再回退厂商接口；已实测 `AT+CMGS` 仍返回 ERROR，当前固件发送仍受 WMS 限制 |
 | USSD | `ussd` 接口，GSM7 编码/解码；`AT+CUSD` 可用，但实测 `*100#` 无网络响应，属当前 SIM/网络限制 |
 | QoS / PDP | `qos` 接口 + 系统信息页表格；读取 `AT+CGCONTRDP`，已显示 2 条 `ctnet` 会话（网关/DNS，IP 字段固件不上报） |
+| 签约速率（AMBR） | 状态接口内用 `AT+C5GQOSRDP=1` 读取 5G QoS flow 的 `DL_AMBR`/`UL_AMBR`（kbps）与 5QI，首页在上下行实时速率旁展示「下行 512 Mbps / 上行 102 Mbps」；4G 的 `AT+CGEQOSRDP` 与移远私有命令在本固件均不可用 |
 | 多节点测速 | HTTP 下载节点扩为清华/中科大/阿里/华为，新增 `speed_latency`（ping 平均/抖动/丢包）；已实测延迟结果返回 |
 
 > 说明：流量守护默认启用（限额关闭）；短信转发服务仍保持停用。USSD 与短信发送受当前网络/固件限制，接口与页面已就绪。
@@ -139,7 +140,8 @@ M0（骨架 + 登录 + 仪表盘数据打通）已完成并部署到设备：
 
 **页面不显示补充修复**：
 - `sms` 接口曾重复调用 `out()`，响应体变成 JSON+HTTP 头+JSON，浏览器 JSON 解析失败；已改为单次输出。
-- 新增 `catq10sms` 同步服务，每 20 秒执行 `sms_handler`，把 SIM 新短信导入 `smsDB.db`；短信页每 20 秒自动刷新。
+- 新增 `catq10sms` 同步服务，每 20 秒用 `sms_sync.lua` 调 `cricli get_msg_list` 读取 SIM 新短信并导入 `smsDB.db`；短信页每 20 秒自动刷新（只读本地库）。
+- 原厂 `/sbin/sms_handler` 会调用固件中不存在的 `cricli light_msg_list` 并破坏 WMS，已用补丁版替换，详见 [sms-wms-issue.md](sms-wms-issue.md)。
 - 已实测页面显示「可以」「测你」两条短信，未读数正确，无 JS 报错。
 
 **中文短信发送修复**：
@@ -246,7 +248,7 @@ Tabler 侧覆写 `--tblr-body-bg`、`--tblr-card-bg`、`--tblr-primary` 等变�
 | 内存 | 630MB + swap 226MB |
 | 存储 | `/rom` 47MB（只读 squashfs）、`/overlay` 65.8MB（剩 61.6MB）、`/data` 195MB（剩 190MB） |
 | 基带 | 内置 MTK，`ATI` = `MTK2` / `MOLY.NR15.R3.MD700.MP.V39.P24` |
-| SIM | 中国电信 46011，IMSI `<已隐去>`，ICCID `<已隐去>` |
+| SIM | 运营商实测为 46011，IMSI / ICCID 等标识已在公开版本中隐去 |
 | 蜂窝 | 5G SA，NR Band 78，100MHz，PCI 708，ARFCN 627264，RSRP -78 ~ -79 |
 | 电源 | RT9467，电量 100%（Full），电池温度约 70 原始值（驱动上报口径特殊，需换算验证） |
 | 温度 | 24 个 thermal zone，`soc_max` 约 55°C，`md_5g` 约 54°C |
@@ -472,7 +474,7 @@ ssh root@<设备IP> 'cp /www/cgi-bin/api.lua /data/catq10/api.lua.bak'
 注意事项：
 
 - `catq10ims` 开机 12 秒会执行 `cricli ims_set_config 1 1`，不同运营商/SIM 建议部署后先确认 IMS 行为
-- `catq10sms` 依赖 `/data/misc/smsDB.db` 与 `sms_handler`，缺少时短信同步无效
+- `catq10sms` 依赖 `/data/misc/smsDB.db`；同步走 `cricli get_msg_list`，已不再依赖原厂 `sms_handler`（该脚本会被补丁版覆盖）
 - 部署为覆盖写，设备恢复出厂或固件升级后需要重新执行
 
 ---
@@ -486,12 +488,13 @@ ssh root@<设备IP> 'cp /www/cgi-bin/api.lua /data/catq10/api.lua.bak'
 | m | 说明 | 主要数据源 |
 |---|---|---|
 | `whoami` | 会话校验 + CSRF token | ubus session |
-| `status` | 总览聚合 | `cricli signal/operator/rat/band/cell_location/attach_state` + `AT+ECELL` + sysfs + `/proc/uptime` |
+| `status` | 总览聚合（含载波聚合 `ca`、签约速率 `qos`） | `cricli signal/operator/rat/band/cell_location/attach_state/get_ca_meas/get_cell_info` + `AT+ECELL` + `AT+C5GQOSRDP` + sysfs + `/proc/uptime` |
 | `cells` | 服务小区 + 邻区列表 | `AT+ECELL`（复用已验证解析逻辑） |
 | `bands` | 已启用/支持频段 | `cricli get_band_mode` / `band_cap` |
 | `net` | WAN 状态、IP、DNS、流量 | `ubus network.interface.wan status` + `cricli wwan_config/wwan_stats` |
 | `wifi` | 无线配置 + 客户端 | `uci show wireless` + `iw dev <if> station dump` |
-| `sms` | 短信列表 | `atcli AT+CMGL="ALL"` + 本地 sqlite |
+| `sms` | 短信列表（只读本地库） | 本地 sqlite |
+| `sms_sync` | 手动同步 SIM 短信（20 秒限频） | `atcli AT+CPMS?` 就绪判断 + `cricli get_msg_list` |
 | `traffic` | 日/月流量 | `/proc/net/dev` + 持久化快照 |
 | `sysinfo` | 设备/固件/存储/温度/电量 | `/proc/cei_*`、`uname`、`df`、`free` |
 | `log` | 系统/内核日志 | `logread` / `dmesg` |

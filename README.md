@@ -1,0 +1,100 @@
+# Cat Q10 控制台
+
+面向 **Compal Cat Q10（HT63 / MT6890 / T750）** 5G CPE 的自建 WebUI 管理后台。
+
+设备原生界面是 Flutter 编译的 `main.dart.js`，二次开发成本高。本项目在 `/app/` 下提供一套独立的纯前端页面（Bootstrap + 原生 JS）与单文件 Lua 后端，**不替换原厂首页与 LuCI**，两者可共存。
+
+## 功能
+
+| 模块 | 说明 |
+|---|---|
+| 仪表盘 | 信号质量、载波聚合（PCC/SCC）、签约速率（AMBR）、上下行实时速率、温度 / CPU / 内存 / 运行时长 |
+| 频段与小区 | LTE / NR 频段锁定、小区锁定、90 秒未确认自动回退 |
+| 网络 | 网络模式（仅 4G / 仅 5G / 4G+5G）、载波聚合详情、RAT 切换 |
+| WiFi | SSID / 密码 / 信道 / 带宽配置、客户端列表（IP + MAC） |
+| 短信 | 收件箱、发送（AT 通道，自动 GSM/UCS2）、转发（钉钉 / 飞书 / SMTP） |
+| 流量 | 日 / 月统计、月度限额、超限断网 |
+| 系统 | 设备信息、WAN IPv4/IPv6、局域网 DHCP 设置、AT 终端、日志、重启 |
+
+## 目录结构
+
+```
+device/                    部署到设备的文件
+  api.lua                  单文件后端，入口 /cgi-bin/api.lua?m=<method>
+  etc/init.d/              procd 服务：短信同步、流量采样、短信转发、IMS
+  usr/lib/catq10/          同步 / 转发 / 流量采样脚本
+  sbin/sms_handler         替换原厂脚本的补丁版（见 docs/sms-wms-issue.md）
+  luci-static/、menu.d/    LuCI 入口（可选）
+web/                       前端
+  index.html               外壳
+  views/*.html             各页面片段
+  js/core.js               路由、渲染、轮询
+  js/views/*.js            各页面逻辑
+tools/
+  deploy.py                部署 / 回滚（asyncssh）
+  verify.py                部署后回归检查
+docs/                      开发计划、代理分流方案、短信故障分析、待办
+```
+
+## 环境要求
+
+- 设备：OpenWrt 19.07-SNAPSHOT，具备 `cricli`、`atcli`、LuCI（ubus session）
+- 部署机：Python 3.8+，依赖见 `tools/requirements.txt`（仅 `asyncssh`）
+
+## 部署
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r tools/requirements.txt
+
+./deploy.sh --host 192.168.1.1 --user root --password <SSH密码> --web-password <WebUI密码>
+```
+
+脚本会：
+
+1. 备份将被覆盖的文件到 `/data/catq10/backup/last`
+2. 上传前端到 `/www_app`，后端到 `/www/cgi-bin/api.lua`
+3. 建立 `/www_phoneapp/app -> /www_app` 软链并重启相关服务
+4. 执行部署校验（HTTP 状态码、关键文件大小、接口连通性）
+
+访问 `http://<设备IP>/app/`。
+
+回滚：
+
+```sh
+./rollback.sh --host 192.168.1.1 --user root --password <SSH密码>
+```
+
+## 验证
+
+```sh
+.venv/bin/python tools/verify.py --host 192.168.1.1 --user root \
+  --password <SSH密码> --web-password <WebUI密码>
+```
+
+## 安全说明
+
+本项目定位是**内网自用管理后台**，上线前请知悉：
+
+- 部署脚本默认账号为 `root` / `admin`，**请先修改设备密码**
+- 管理面为明文 HTTP，密码与内容不加密；不要暴露到公网
+- AT 终端页面可执行高危命令（如 `AT+EGMR` 改 IMEI、`AT+CFUN` 断网）
+- 写接口均校验 LuCI 会话与 `_csrf`，但会话本身依赖设备 LuCI 的鉴权强度
+- 频段 / 小区锁定、网络模式切换均有 90 秒自动回退保护
+
+## 已知问题
+
+- **短信接收依赖固件补丁**：原厂 `sms_handler` 会破坏 WMS 服务，详见 [docs/sms-wms-issue.md](docs/sms-wms-issue.md)
+- **签约速率仅在 5G NSA/SA 场景可用**：走 `AT+C5GQOSRDP`，4G 的 `AT+CGEQOSRDP` 与移远私有命令 `^DSAMBR`/`^DHCP` 在该固件均返回 `CME ERROR: 100`
+- 原厂 Flutter 首页（`/`）保持不动，本项目的页面位于 `/app/`
+
+## 文档
+
+- [开发计划](docs/development-plan.md)
+- [代理分流方案](docs/proxy-split-plan.md)
+- [短信接收故障分析与修复](docs/sms-wms-issue.md)
+- [待办与优化清单](docs/backlog.md)
+
+## 许可证
+
+见 [LICENSE](LICENSE)。
