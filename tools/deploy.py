@@ -25,6 +25,9 @@ IMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10ims")
 SMS_SYNC = os.path.join(ROOT, "device", "usr", "lib", "catq10", "sms_sync.sh")
 SMS_SYNC_LUA = os.path.join(ROOT, "device", "usr", "lib", "catq10", "sms_sync.lua")
 SMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10sms")
+# 原厂 /sbin/sms_handler 会调用固件里不存在的 cricli light_msg_list，把 WMS 打挂；
+# 这里用补丁版覆盖（只记一行 kmsg），短信由 sms_sync.lua 通过 get_msg_list 处理
+SMS_HANDLER = os.path.join(ROOT, "device", "sbin", "sms_handler")
 
 DST_WEB = "/www_app"
 DST_APP_LINK = "/www_phoneapp/app"
@@ -41,12 +44,13 @@ DST_IMS_INIT = "/etc/init.d/catq10ims"
 DST_SMS_SYNC = "/usr/lib/catq10/sms_sync.sh"
 DST_SMS_SYNC_LUA = "/usr/lib/catq10/sms_sync.lua"
 DST_SMS_INIT = "/etc/init.d/catq10sms"
+DST_SMS_HANDLER = "/sbin/sms_handler"
 
 # 部署前备份，回滚时优先从备份恢复
 BACKUP_DIR = "/data/catq10/backup/last"
 BACKUP_PATHS = [DST_WEB, DST_API, DST_MENU, DST_VIEW, DST_FWD_LUA, DST_FWD_INIT,
                 DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
-                DST_SMS_SYNC, DST_SMS_SYNC_LUA, DST_SMS_INIT]
+                DST_SMS_SYNC, DST_SMS_SYNC_LUA, DST_SMS_INIT, DST_SMS_HANDLER]
 
 
 async def ensure_dir(sftp, path):
@@ -120,7 +124,8 @@ async def connect(args):
 async def deploy(conn, args):
     print("== 检查目标文件 ==")
     for f in (WEB_DIR, API_LUA, MENU_JSON, VIEW_JS, FWD_LUA, FWD_INIT,
-              TRAFFIC_LUA, TRAFFIC_DAEMON, TRAFFIC_INIT, IMS_INIT, SMS_SYNC, SMS_INIT):
+              TRAFFIC_LUA, TRAFFIC_DAEMON, TRAFFIC_INIT, IMS_INIT, SMS_SYNC, SMS_INIT,
+              SMS_SYNC_LUA, SMS_HANDLER):
         if not os.path.exists(f):
             print("缺少本地文件: " + f)
             return False
@@ -147,6 +152,7 @@ async def deploy(conn, args):
         await put_file(sftp, SMS_SYNC, DST_SMS_SYNC, 0o755)
         await put_file(sftp, SMS_SYNC_LUA, DST_SMS_SYNC_LUA, 0o755)
         await put_file(sftp, SMS_INIT, DST_SMS_INIT, 0o755)
+        await put_file(sftp, SMS_HANDLER, DST_SMS_HANDLER, 0o755)
 
         # 完整性校验：UBIFS 断电/重启可能丢写，表现为文件变成 0 字节
         key_files = [(os.path.join(WEB_DIR, "index.html"), DST_WEB + "/index.html"),
@@ -259,6 +265,8 @@ async def rollback(conn):
                   DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
                   DST_SMS_SYNC, DST_SMS_INIT):
             await run(conn, "rm -f " + p, quiet=True)
+        # sms_handler 属于固件文件，从只读固件还原原版
+        await run(conn, "cp -a /rom/sbin/sms_handler " + DST_SMS_HANDLER, quiet=True)
 
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache", quiet=True)
 

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Cat Q10 短信补丁：替换原厂 /sbin/sms_handler
+#
+# 原厂脚本在收到 WMS 指示后会被 libcriwms.so 调起，内部执行
+#   cricli light_msg_list / cricli read_sms_body / cricli del_sms
+# 但当前固件的 cricli 并没有 light_msg_list 命令，返回 error 2，
+# 并进一步破坏 CRI WMS 状态，导致后续短信全部收不到（error 2 / rc 10）。
+# 原厂实现还会跳过列表前 3 条（lineCnt > 3），本身也不可靠。
+#
+# 补丁后：该脚本只记一条内核日志，不再触碰 cricli；
+# 短信由 /usr/lib/catq10/sms_sync.lua 通过 cricli get_msg_list 统一读取入库。
+#
+# 原版备份：/data/catq10/sms_handler.orig（部署脚本首次覆盖前会备份）
+# 回滚：cp -a /rom/sbin/sms_handler /sbin/sms_handler
+
+echo "[sms_handler] disabled (catq10 patch, see docs/sms-wms-issue.md)" > /dev/kmsg
+exit 0

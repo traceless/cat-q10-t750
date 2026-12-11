@@ -1244,6 +1244,33 @@ local SMS_ERR = {
 	[4] = "存储已满"
 }
 
+-- cricli 把 UCS2 代理对（emoji 等）按 CESU-8 写进库（ED A0.. / ED B0..），
+-- 浏览器无法解码；这里转成标准 4 字节 UTF-8。
+local function fix_surrogates(s)
+	if not s:find("\237[\160-\175]") then return s end
+	local out, i, n = {}, 1, #s
+	while i <= n do
+		local b1, b2, b3 = s:byte(i, i + 2)
+		local b4, b5, b6 = s:byte(i + 3, i + 5)
+		if b1 == 0xED and b2 and b3 and b2 >= 0xA0 and b2 <= 0xAF
+			and b4 == 0xED and b5 and b5 >= 0xB0 and b5 <= 0xBF and b6 then
+			local hi = ((b1 % 0x10) * 0x1000) + ((b2 % 0x40) * 0x40) + (b3 % 0x40)
+			local lo = ((b4 % 0x10) * 0x1000) + ((b5 % 0x40) * 0x40) + (b6 % 0x40)
+			local cp = 0x10000 + (hi - 0xD800) * 0x400 + (lo - 0xDC00)
+			out[#out + 1] = string.char(
+				0xF0 + math.floor(cp / 0x40000),
+				0x80 + math.floor(cp / 0x1000) % 0x40,
+				0x80 + math.floor(cp / 0x40) % 0x40,
+				0x80 + cp % 0x40)
+			i = i + 6
+		else
+			out[#out + 1] = string.char(b1)
+			i = i + 1
+		end
+	end
+	return table.concat(out)
+end
+
 if m == "sms" then
 	local raw = sh("sqlite3 -separator '|~|' " .. shq(SMS_DB) .. " " ..
 		shq("select ID,PHONE,DATETIME,READ,replace(replace(CONTENT,char(10),' '),char(13),' ') from sms order by ID desc limit 100;"))
@@ -1255,7 +1282,7 @@ if m == "sms" then
 			if not rd then unread = unread + 1 end
 			list[#list + 1] = {
 				id = tonumber(id), phone = phone, datetime = dt,
-				read = rd, content = content
+				read = rd, content = fix_surrogates(content)
 			}
 		end
 	end
