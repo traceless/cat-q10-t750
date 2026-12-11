@@ -304,17 +304,13 @@
       cell.band ? ('n' + cell.band) : ''
     ].filter(Boolean).join(' · ');
 
-    const ambrEl = $('rate-ambr');
-    if (ambrEl) {
-      const qos = d.qos || {};
-      const dl = fmtAmbr(qos.dl_kbps);
-      const ul = fmtAmbr(qos.ul_kbps);
-      ambrEl.textContent = dl ? ('↓' + dl + ' ↑' + ul) : '—';
-      ambrEl.parentNode.parentNode.title = dl
-        ? '签约速率：下行 ' + (qos.dl_kbps / 1000) + ' Mbps / 上行 ' + (qos.ul_kbps / 1000) +
-          ' Mbps（AMBR，5QI ' + (qos.qi || '-') + '）'
-        : '签约速率：当前网络未下发';
-    }
+    const qos = d.qos || {};
+    const ambrDl = fmtAmbr(qos.dl_kbps);
+    const ambrUl = fmtAmbr(qos.ul_kbps);
+    const ambrDlEl = $('ambr-down');
+    const ambrUlEl = $('ambr-up');
+    if (ambrDlEl) ambrDlEl.textContent = ambrDl ? '签约 ' + ambrDl : '';
+    if (ambrUlEl) ambrUlEl.textContent = ambrUl ? '签约 ' + ambrUl : '';
 
     const ratMode = d.lock && d.lock.rat;
     $('rat-current').textContent = '（' + (RAT_SHORT[rat] || '未知') + '）';

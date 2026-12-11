@@ -273,6 +273,12 @@ body {
   white-space: nowrap;
 }
 
+.cq-speed-s {
+  font-size: 11px;
+  color: var(--cq-text-3);
+  white-space: nowrap;
+}
+
 .cq-logo {
   width: 48px;
   height: 48px;

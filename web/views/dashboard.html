@@ -11,18 +11,12 @@
                   <span class="badge bg-blue-lt d-none" id="hero-ca"></span>
                   <div class="ms-auto d-flex align-items-center gap-3">
                     <div class="cq-speed-group">
-                      <div class="cq-speed" title="签约速率：网络下发的 AMBR 上下行上限">
-                        <span class="cq-speed-ic"><i class="ti ti-gauge"></i></span>
-                        <div class="cq-speed-txt">
-                          <span class="cq-speed-k">签约</span>
-                          <span class="cq-speed-v" id="rate-ambr">-</span>
-                        </div>
-                      </div>
-                      <div class="cq-speed">
+                      <div class="cq-speed" title="实时速率 / 签约速率（AMBR）">
                         <span class="cq-speed-ic"><i class="ti ti-arrow-down"></i></span>
                         <div class="cq-speed-txt">
                           <span class="cq-speed-k">下行</span>
                           <span class="cq-speed-v" id="rate-down">-</span>
+                          <span class="cq-speed-s" id="ambr-down"></span>
                         </div>
                       </div>
                       <div class="cq-speed">
@@ -30,6 +24,7 @@
                         <div class="cq-speed-txt">
                           <span class="cq-speed-k">上行</span>
                           <span class="cq-speed-v" id="rate-up">-</span>
+                          <span class="cq-speed-s" id="ambr-up"></span>
                         </div>
                       </div>
                     </div>
