@@ -6,5 +6,5 @@ while true; do
 		/usr/bin/lua /usr/lib/catq10/sms_sync.lua >/dev/null 2>&1
 		rmdir /tmp/cq10_sms_sync.lock 2>/dev/null
 	fi
-	sleep 30
+	sleep 20
 done

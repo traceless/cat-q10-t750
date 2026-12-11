@@ -94,7 +94,7 @@ exit 0
 
 - `m=sms`（收件箱）只读本地库，不再在页面轮询里访问 modem
 - `m=sms_sync` 手动触发一次同步（20 秒限频），刷新按钮先同步再读库
-- 背景服务 `catq10sms` 每 30 秒同步一次
+- 背景服务 `catq10sms` 每 20 秒同步一次
 
 ### 4.3 就绪判断不再依赖 WMS 容量接口
 
@@ -129,7 +129,7 @@ cricli sms_capacity            # 期望：Free storage size: 50（或剩余数�
 cricli get_msg_list            # 期望：rc: 0, error: 0
 
 # 2. 收短信
-# 用手机发一条到 SIM 号码，30 秒内应入库
+# 用手机发一条到 SIM 号码，20 秒内应入库
 sqlite3 /data/misc/smsDB.db 'select ID,PHONE,DATETIME,CONTENT from sms order by ID desc limit 5;'
 atcli 'AT+CPMS?'               # 期望：SM 计数回到 0
 
