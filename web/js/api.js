@@ -18,7 +18,7 @@
 
     let res;
     try {
-      res = await fetch(BASE + '?m=' + encodeURIComponent(m), {
+      res = await fetch(BASE + '?m=' + encodeURIComponent(m) + (o.query || ''), {
         method: o.method || 'GET',
         headers: headers,
         body: body ? JSON.stringify(body) : null,
@@ -61,8 +61,8 @@
       return request('logout', { method: 'POST' }).catch(function () {});
     },
 
-    status: function () {
-      return request('status');
+    status: function (opts) {
+      return request('status', opts && opts.fresh ? { query: '&fresh=1' } : undefined);
     },
 
     rat: function (mode) {

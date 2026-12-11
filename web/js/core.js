@@ -219,10 +219,10 @@
         $('rate-up').textContent = fmtBytes(up) + '/s';
       }
     } else {
-      // 首次只有基准值：等缓存过期后补一次采样，尽快显示出速率
+      // 首次只有基准值：1.2 秒后强制重建一次（跳过服务端 3 秒缓存），尽快显示速率
       setTimeout(function () {
-        if (!document.hidden) loadStatus();
-      }, 3200);
+        if (!document.hidden) loadStatus(true);
+      }, 1200);
     }
     lastNetSample = { ts: ts, tx: tx, rx: rx, ld: ld, lu: lu };
   }
@@ -551,11 +551,11 @@
 
   /* ---------- 数据 ---------- */
 
-  async function loadStatus() {
+  async function loadStatus(force) {
     if (inFlight) return;
     inFlight = true;
     try {
-      const d = await CQAPI.status();
+      const d = await CQAPI.status({ fresh: force === true });
       render(d);
     } catch (e) {
       if (e && e.code === 401) { showLogin(); return; }

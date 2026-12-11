@@ -287,8 +287,10 @@ end
 
 function M.handle()
 	-- 前端 5 秒轮询，整包缓存 3 秒：多客户端同时轮询时直接命中
+	-- fresh=1 用于首屏第二次采样：跳过缓存，让速率尽快有差值可算
+	local fresh = util.env("QUERY_STRING"):find("fresh=1", 1, true) ~= nil
 	local ts, body = util.cache_read("status")
-	if ts and os.time() - ts < 3 then
+	if not fresh and ts and os.time() - ts < 3 then
 		http.raw(body)
 		return
 	end
