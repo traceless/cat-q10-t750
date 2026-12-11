@@ -97,4 +97,7 @@ python3 -m venv .venv
 
 ## 许可证
 
-见 [LICENSE](LICENSE)。
+本项目采用 [MIT](LICENSE)。
+
+`web/vendor/` 下的第三方资源保持各自许可：Tabler（MIT）、Tabler Icons（MIT）。
+
