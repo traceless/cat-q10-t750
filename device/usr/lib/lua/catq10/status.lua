@@ -38,32 +38,9 @@ local function read_temp(raw)
 	return t
 end
 
-function M.build()
-	-- 所有外部命令合成一次 shell 调用，避免每次 popen 的进程启动开销
-	-- 签约速率只在 PDP 重建时才变，单独缓存 60 秒，避免每次轮询都占一次 AT 事务
-	local QOS_TTL = 60
-	local qos_ts, qos_body = util.cache_read("qos")
-	local qos_fresh = qos_ts and (os.time() - qos_ts < QOS_TTL)
-
-	local batch = util.sh("(\n" .. table.concat({
-		"echo @@EC@@; " .. at.ATCLI .. " 'AT+ECELL'",
-		"echo @@OP@@; " .. at.CRICLI .. " operator",
-		"echo @@RAT@@; " .. at.CRICLI .. " rat",
-		"echo @@BAND@@; " .. at.CRICLI .. " band",
-		"echo @@CI@@; " .. at.CRICLI .. " get_cell_info",
-		"echo @@CM@@; " .. at.CRICLI .. " get_ca_meas",
-		"echo @@WS@@; " .. at.CRICLI .. " wwan_stats",
-		"echo @@WC@@; " .. at.CRICLI .. " wwan_config",
-		"echo @@ATT@@; " .. at.CRICLI .. " attach_state",
-		qos_fresh and "echo @@QOS@@; true"
-			or ("echo @@QOS@@; " .. at.ATCLI .. " 'AT+C5GQOSRDP=1'"),
-		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
-			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
-		"echo @@UNAME@@; uname -r"
-	}, "\n") .. "\n)", 25)
-
+local function sections(raw)
 	local sec, cur = {}, nil
-	for line in batch:gmatch("[^\r\n]+") do
+	for line in raw:gmatch("[^\r\n]+") do
 		local k = line:match("^@@([%u_]+)@@$")
 		if k then
 			cur = k
@@ -72,9 +49,65 @@ function M.build()
 			table.insert(sec[cur], line)
 		end
 	end
-	local function part(k)
+	return function(k)
 		return table.concat(sec[k] or {}, "\n")
 	end
+end
+
+function M.build()
+	-- 慢变数据（运营商、频段、小区信息、CA 测量、附着状态、IP/DNS）20 秒采集一次；
+	-- cricli wwan_config / wwan_stats 单次约 0.3 秒，是耗时大头
+	local SLOW_TTL = 20
+	local slow
+	local slow_ts, slow_body = util.cache_read("status_slow")
+	if slow_ts and os.time() - slow_ts < SLOW_TTL then
+		local okp, parsed = pcall(jsonc.parse, slow_body)
+		if okp and type(parsed) == "table" then slow = parsed end
+	end
+	if not slow then
+		local sraw = util.sh("(\n" .. table.concat({
+			"echo @@OP@@; " .. at.CRICLI .. " operator",
+			"echo @@BAND@@; " .. at.CRICLI .. " band",
+			"echo @@CI@@; " .. at.CRICLI .. " get_cell_info",
+			"echo @@CM@@; " .. at.CRICLI .. " get_ca_meas",
+			"echo @@ATT@@; " .. at.CRICLI .. " attach_state",
+			"echo @@WC@@; " .. at.CRICLI .. " wwan_config"
+		}, "\n") .. "\n)", 20)
+		local sp = sections(sraw)
+		slow = {
+			op = sp("OP"), band = sp("BAND"), ci = sp("CI"),
+			cm = sp("CM"), att = sp("ATT"), wc = sp("WC")
+		}
+		util.cache_write("status_slow", jsonc.stringify(slow))
+	end
+
+	-- 签约速率只在 PDP 重建时才变，单独缓存 60 秒，避免每次轮询都占一次 AT 事务
+	local QOS_TTL = 60
+	local qos_ts, qos_body = util.cache_read("qos")
+	local qos_fresh = qos_ts and (os.time() - qos_ts < QOS_TTL)
+
+	-- modem 汇总计数更新不频繁，单独缓存 10 秒；实时转发速率仍靠 rndis0 计数
+	local WS_TTL = 10
+	local ws_ts, ws_body = util.cache_read("status_ws")
+	local ws_cached
+	if ws_ts and os.time() - ws_ts < WS_TTL then
+		local okw, parsed = pcall(jsonc.parse, ws_body)
+		if okw and type(parsed) == "string" then ws_cached = parsed end
+	end
+
+	local batch = util.sh("(\n" .. table.concat({
+		"echo @@EC@@; " .. at.ATCLI .. " 'AT+ECELL'",
+		"echo @@RAT@@; " .. at.CRICLI .. " rat",
+		ws_cached and "echo @@WS@@; true"
+			or ("echo @@WS@@; " .. at.CRICLI .. " wwan_stats"),
+		qos_fresh and "echo @@QOS@@; true"
+			or ("echo @@QOS@@; " .. at.ATCLI .. " 'AT+C5GQOSRDP=1'"),
+		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
+			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
+		"echo @@UNAME@@; uname -r"
+	}, "\n") .. "\n)", 25)
+
+	local part = sections(batch)
 
 	local cell = at.parse_ecell(part("EC"))
 	local pci = cell and cell.pci or nil
@@ -82,18 +115,18 @@ function M.build()
 	local tac_hex = ((cell and cell.tac_hex) or ""):gsub("[^%x]", "")
 	local tac = tac_hex ~= "" and ("0x" .. tac_hex) or nil
 
-	local op_raw = part("OP")
+	local op_raw = slow.op or ""
 	local op_name, op_mcc = op_raw:match("([^\r\n]-)%s*%((%d+)%)")
 	local rat = util.trim(part("RAT"):match("RAT:%s*(%w+)") or "")
-	local band_raw = part("BAND")
+	local band_raw = slow.band or ""
 	local band = util.tonum(band_raw:match("NR5G%s+Band%s+(%d+)"))
 		or util.tonum(band_raw:match("LTE%s+E-?UTRAN Band%s+(%d+)"))
 	local bw = band_raw:match("NR5G%s+(%d+%s*MHz)") or band_raw:match("LTE%s+([%d%.]+%s*MHz)")
 	bw = bw and util.trim(bw) or nil
 
 	-- get_ca_meas 只给 RSRP/rank；get_cell_info 给 band/PCI/ARFCN/带宽，按载波序号合并
-	local meas = at.parse_ca_meas(part("CM"))
-	local ci = at.parse_cell_info(part("CI"))
+	local meas = at.parse_ca_meas(slow.cm)
+	local ci = at.parse_cell_info(slow.ci)
 	local ca_list = {}
 	local pcc = {
 		role = "PCELL",
@@ -134,11 +167,14 @@ function M.build()
 		for i = 2, #meas do ca_list[#ca_list + 1] = meas[i] end
 	end
 
-	local att = part("ATT")
+	local att = slow.att or ""
 	local cs = util.trim(att:match("CS State:%s*([^\r\n]+)") or "")
 	local ps = util.trim(att:match("PS State:%s*([^\r\n]+)") or "")
 
-	local wstats = part("WS")
+	local wstats = ws_cached or part("WS")
+	if not ws_cached and wstats ~= "" then
+		util.cache_write("status_ws", jsonc.stringify(wstats))
+	end
 	local tx, rx = wstats:match("bytes:%s*%(%s*(%d+)%s*/%s*(%d+)%s*%)")
 
 	-- 客户端转发的下行/上行实时计数在 rndis0；ccmni 计数由 modem 周期性汇总
@@ -146,7 +182,7 @@ function M.build()
 	local rd_tx = util.tonum(util.rf("/sys/class/net/rndis0/statistics/tx_bytes"))
 	local net_ts = math.floor((tonumber(util.rf("/proc/uptime"):match("^(%S+)")) or 0) * 1000)
 
-	local wconf = part("WC")
+	local wconf = slow.wc or ""
 	local ipv4 = wconf:match("IPV4 IP address:%s*([%d%.]+)")
 	local ipv6 = wconf:match("IPV6 IP address:%s*([%x:]+)")
 	local dns1 = wconf:match("IPV4 Primary DNS:%s*([%d%.]+)")
@@ -240,14 +276,14 @@ function M.build()
 		end)(),
 		server_time = os.date("%Y-%m-%d %H:%M:%S"),
 		cpu = cpu_usage(),
-		stale = (part("WS") == "" or part("CI") == "")
+		stale = (wstats == "" or (slow.ci or "") == "")
 	}
 end
 
 function M.handle()
-	-- 前端 3 秒轮询，整包缓存 5 秒：多数请求直接命中，少一次 9 条命令的采集
+	-- 前端 5 秒轮询，整包缓存 3 秒：多客户端同时轮询时直接命中
 	local ts, body = util.cache_read("status")
-	if ts and os.time() - ts < 5 then
+	if ts and os.time() - ts < 3 then
 		http.raw(body)
 		return
 	end
@@ -256,13 +292,18 @@ function M.handle()
 	-- 避免多标签页 / 多客户端同时轮询把 AT、CRI 通道打满
 	local LOCK = "/tmp/cq10_status.lock"
 
+	-- 锁的创建时间写在 LOCK/ts 里：busybox 的 stat 不支持 %Y，不能靠 mtime 判断
+	local function lock_stale()
+		local f = io.open(LOCK .. "/ts", "r")
+		if not f then return true end
+		local t = tonumber(f:read("*l") or "")
+		f:close()
+		return not t or os.time() - t > 20
+	end
 	-- 进循环前先清掉陈旧锁：否则有缓存时会在下面直接返回旧数据，
-	-- 永远走不到循环里的清理分支，页面就会一直停在最后一次成功采集上
-	local p = io.popen("stat -c %Y " .. LOCK .. " 2>/dev/null")
-	local mt = p and tonumber(p:read("*l") or "") or nil
-	if p then p:close() end
-	if mt and os.time() - mt > 20 then
-		os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+	-- 页面就会一直停在最后一次成功采集上
+	if lock_stale() then
+		os.execute("rm -rf " .. LOCK .. " 2>/dev/null")
 	end
 
 	local got = false
@@ -270,26 +311,24 @@ function M.handle()
 		local r = os.execute("mkdir " .. LOCK .. " 2>/dev/null")
 		if r == 0 or r == true then
 			got = true
+			local f = io.open(LOCK .. "/ts", "w")
+			if f then f:write(tostring(os.time())) f:close() end
 			break
 		end
-		if body then
+		-- 只有缓存还比较新才直接返回；超过 30 秒的旧数据宁可等重建
+		if body and ts and os.time() - ts < 30 then
 			http.raw(body)
 			return
 		end
 		-- 清理异常退出残留的锁（超过 20 秒）
-		if i % 20 == 0 then
-			local p = io.popen("stat -c %Y " .. LOCK .. " 2>/dev/null")
-			local mt = p and tonumber(p:read("*l") or "") or nil
-			if p then p:close() end
-			if mt and os.time() - mt > 20 then
-				os.execute("rmdir " .. LOCK .. " 2>/dev/null")
-			end
+		if i % 20 == 0 and lock_stale() then
+			os.execute("rm -rf " .. LOCK .. " 2>/dev/null")
 		end
 		os.execute("sleep 0.05")
 	end
 	if got then
 		local ok, res = pcall(M.build)
-		os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+		os.execute("rm -rf " .. LOCK .. " 2>/dev/null")
 		if ok and type(res) == "table" then
 			local js = jsonc.stringify(res)
 			util.cache_write("status", js)

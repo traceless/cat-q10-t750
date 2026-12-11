@@ -26,6 +26,7 @@ local function save_state(state)
 	end
 	-- 制式/频段/小区变更后立即失效缓存，前端刷新即可看到新状态
 	util.cache_del("status")
+	util.cache_del("status_slow")
 	util.cache_del("bands")
 end
 
@@ -42,6 +43,7 @@ end
 local function clear_pending()
 	os.remove(PENDING_FILE)
 	util.cache_del("status")
+	util.cache_del("status_slow")
 	util.cache_del("bands")
 end
 
