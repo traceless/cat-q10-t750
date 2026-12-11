@@ -24,6 +24,9 @@ local function save_state(state)
 		f:write(jsonc.stringify(state))
 		f:close()
 	end
+	-- 制式/频段/小区变更后立即失效缓存，前端刷新即可看到新状态
+	util.cache_del("status")
+	util.cache_del("bands")
 end
 
 local function pending_read()
@@ -38,6 +41,8 @@ end
 
 local function clear_pending()
 	os.remove(PENDING_FILE)
+	util.cache_del("status")
+	util.cache_del("bands")
 end
 
 local function begin_pending(cmd)
@@ -148,13 +153,22 @@ function M.rat(a)
 end
 
 function M.bands()
+	-- 频段能力基本静态，启用列表只在锁定时变；缓存 60 秒，写操作时失效
+	local ts, body = util.cache_read("bands")
+	if ts and os.time() - ts < 60 then
+		http.raw(body)
+		return
+	end
 	local en_lte, en_nr = enabled_bands()
 	local cap_lte, cap_nr = supported_bands()
-	http.out({
+	local data = {
 		ok = true,
 		enabled = { lte = en_lte, nr = en_nr },
 		supported = { lte = cap_lte, nr = cap_nr }
-	})
+	}
+	local js = jsonc.stringify(data)
+	util.cache_write("bands", js)
+	http.raw(js)
 end
 
 function M.band_lock(a)

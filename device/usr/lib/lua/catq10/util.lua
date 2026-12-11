@@ -46,6 +46,11 @@ function M.cache_write(key, body)
 	f:close()
 end
 
+-- 写操作后主动失效缓存，避免前端读到变更前的旧数据
+function M.cache_del(key)
+	os.remove("/tmp/cq10_cache_" .. key)
+end
+
 function M.tonum(v)
 	return tonumber(v)
 end

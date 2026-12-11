@@ -4,8 +4,12 @@ local at = require "catq10.at"
 local atdev = require "catq10.atdev"
 local http = require "catq10.http"
 local session = require "catq10.session"
+local jsonc = require "luci.jsonc"
 
 local M = {}
+
+-- 页面 20 秒轮询一次，缓存 25 秒可让相邻两次轮询命中一次
+local CACHE_TTL = 25
 
 local SMS_DB = "/data/misc/smsDB.db"
 
@@ -48,6 +52,11 @@ local function fix_surrogates(s)
 end
 
 function M.sms()
+	local ts, body = util.cache_read("sms")
+	if ts and os.time() - ts < CACHE_TTL then
+		http.raw(body)
+		return
+	end
 	local raw = util.sh("sqlite3 -separator '|~|' " .. util.shq(SMS_DB) .. " " ..
 		util.shq("select ID,PHONE,DATETIME,READ,replace(replace(CONTENT,char(10),' '),char(13),' ') from sms order by ID desc limit 100;"))
 	local list, unread = {}, 0
@@ -113,7 +122,10 @@ function M.sms()
 		if not msg.read then unread = unread + 1 end
 	end
 
-	http.out({ ok = true, messages = merged, unread = unread })
+	local data = { ok = true, messages = merged, unread = unread }
+	local js = jsonc.stringify(data)
+	util.cache_write("sms", js)
+	http.raw(js)
 end
 
 -- 手动触发 SIM 短信同步（限频 20 秒），结果写入 smsDB.db
@@ -133,6 +145,7 @@ function M.sms_sync()
 	local ok = true
 	local res = at.cricli("sms_capacity")
 	if tonumber(res:match("error:%s*(%d+)")) ~= 0 then ok = false end
+	util.cache_del("sms")
 	http.out({ ok = ok, message = ok and "已同步" or "modem 短信服务未就绪，请稍后重试" })
 end
 
@@ -179,6 +192,7 @@ function M.sms_read(a)
 	local nid = tonumber(id)
 	if not nid then http.fail("id 无效", 400) return end
 	sqlite("update sms set READ=1 where ID=" .. nid .. ";")
+	util.cache_del("sms")
 	http.out({ ok = true })
 end
 
@@ -189,12 +203,14 @@ function M.sms_delete(a)
 		local res = at.cricli("del_sms " .. tonumber(at_idx))
 		local err = tonumber(res:match("error:%s*(%d+)"))
 		if err ~= 0 then http.fail("删除 SIM 短信失败", 500) return end
+		util.cache_del("sms")
 		http.out({ ok = true })
 		return
 	end
 	local nid = tonumber(id)
 	if not nid then http.fail("id 无效", 400) return end
 	sqlite("delete from sms where ID=" .. nid .. ";")
+	util.cache_del("sms")
 	http.out({ ok = true })
 end
 

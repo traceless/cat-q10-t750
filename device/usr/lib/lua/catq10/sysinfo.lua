@@ -3,6 +3,7 @@ local util = require "catq10.util"
 local at = require "catq10.at"
 local http = require "catq10.http"
 local session = require "catq10.session"
+local jsonc = require "luci.jsonc"
 
 local M = {}
 
@@ -33,6 +34,12 @@ local function df(path)
 end
 
 function M.system()
+	-- 系统信息基本不变：2 次 cricli + uname + df，缓存 60 秒
+	local ts, body = util.cache_read("system")
+	if ts and os.time() - ts < 60 then
+		http.raw(body)
+		return
+	end
 	local rel = kv(util.rf("/etc/openwrt_release"))
 	local mem = {}
 	for line in util.rf("/proc/meminfo"):gmatch("[^\r\n]+") do
@@ -49,7 +56,7 @@ function M.system()
 	local dns = {}
 	for ip in util.rf("/etc/resolv.conf"):gmatch("nameserver%s+([%d%.]+)") do dns[#dns + 1] = ip end
 
-	http.out({
+	local data = {
 		ok = true,
 		model = util.trim((util.rf("/proc/device-tree/model"):gsub("%z", ""))),
 		release = rel.DISTRIB_RELEASE, revision = rel.DISTRIB_REVISION,
@@ -63,7 +70,10 @@ function M.system()
 		imsi = util.trim(at.cricli("imsi"):match("IMSI:%s*(%d+)") or ""),
 		iccid = util.trim(at.cricli("iccid"):match("ICCID:%s*(%w+)") or ""),
 		imei = at.atcli("'AT+CGSN'"):match("(%d%d%d%d%d%d%d%d%d%d%d%d%d%d%d)") or ""
-	})
+	}
+	local js = jsonc.stringify(data)
+	util.cache_write("system", js)
+	http.raw(js)
 end
 
 function M.logs()
@@ -96,6 +106,7 @@ function M.imei_set(a)
 		return
 	end
 	session.audit("imei.set", imei)
+	util.cache_del("system")
 	http.out({ ok = true, imei = imei, message = "IMEI 已写入，重启设备后生效" })
 end
 

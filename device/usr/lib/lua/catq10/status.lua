@@ -40,6 +40,11 @@ end
 
 function M.build()
 	-- 所有外部命令合成一次 shell 调用，避免每次 popen 的进程启动开销
+	-- 签约速率只在 PDP 重建时才变，单独缓存 60 秒，避免每次轮询都占一次 AT 事务
+	local QOS_TTL = 60
+	local qos_ts, qos_body = util.cache_read("qos")
+	local qos_fresh = qos_ts and (os.time() - qos_ts < QOS_TTL)
+
 	local batch = util.sh("(\n" .. table.concat({
 		"echo @@EC@@; " .. at.ATCLI .. " 'AT+ECELL'",
 		"echo @@OP@@; " .. at.CRICLI .. " operator",
@@ -50,7 +55,8 @@ function M.build()
 		"echo @@WS@@; " .. at.CRICLI .. " wwan_stats",
 		"echo @@WC@@; " .. at.CRICLI .. " wwan_config",
 		"echo @@ATT@@; " .. at.CRICLI .. " attach_state",
-		"echo @@QOS@@; " .. at.ATCLI .. " 'AT+C5GQOSRDP=1'",
+		qos_fresh and "echo @@QOS@@; true"
+			or ("echo @@QOS@@; " .. at.ATCLI .. " 'AT+C5GQOSRDP=1'"),
 		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
 			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
 		"echo @@UNAME@@; uname -r"
@@ -158,7 +164,15 @@ function M.build()
 
 	local release = util.rf("/etc/openwrt_release")
 
-	local qos = at.parse_qos(part("QOS"))
+	local qos
+	if qos_fresh then
+		local ok, parsed = pcall(jsonc.parse, qos_body)
+		if ok and type(parsed) == "table" then qos = parsed end
+	else
+		qos = at.parse_qos(part("QOS"))
+		-- 只缓存成功结果：读取失败（modem 未就绪）下次轮询继续重试
+		if qos then util.cache_write("qos", jsonc.stringify(qos)) end
+	end
 
 	return {
 		ok = true,
@@ -231,8 +245,9 @@ function M.build()
 end
 
 function M.handle()
+	-- 前端 3 秒轮询，整包缓存 5 秒：多数请求直接命中，少一次 9 条命令的采集
 	local ts, body = util.cache_read("status")
-	if ts and os.time() - ts < 2 then
+	if ts and os.time() - ts < 5 then
 		http.raw(body)
 		return
 	end
@@ -240,6 +255,16 @@ function M.handle()
 	-- 单飞：同一时刻只放一个请求去读 modem，其余请求直接复用旧缓存，
 	-- 避免多标签页 / 多客户端同时轮询把 AT、CRI 通道打满
 	local LOCK = "/tmp/cq10_status.lock"
+
+	-- 进循环前先清掉陈旧锁：否则有缓存时会在下面直接返回旧数据，
+	-- 永远走不到循环里的清理分支，页面就会一直停在最后一次成功采集上
+	local p = io.popen("stat -c %Y " .. LOCK .. " 2>/dev/null")
+	local mt = p and tonumber(p:read("*l") or "") or nil
+	if p then p:close() end
+	if mt and os.time() - mt > 20 then
+		os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+	end
+
 	local got = false
 	for i = 1, 40 do
 		local r = os.execute("mkdir " .. LOCK .. " 2>/dev/null")
@@ -251,12 +276,12 @@ function M.handle()
 			http.raw(body)
 			return
 		end
-		-- 清理异常退出残留的锁（超过 30 秒）
+		-- 清理异常退出残留的锁（超过 20 秒）
 		if i % 20 == 0 then
 			local p = io.popen("stat -c %Y " .. LOCK .. " 2>/dev/null")
 			local mt = p and tonumber(p:read("*l") or "") or nil
 			if p then p:close() end
-			if mt and os.time() - mt > 30 then
+			if mt and os.time() - mt > 20 then
 				os.execute("rmdir " .. LOCK .. " 2>/dev/null")
 			end
 		end

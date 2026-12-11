@@ -2,13 +2,23 @@
 local util = require "catq10.util"
 local http = require "catq10.http"
 local session = require "catq10.session"
+local jsonc = require "luci.jsonc"
 
 local M = {}
 
 local ok_traffic, traffic = pcall(require, "catq10.traffic")
 
+-- 配额采样与断网判定由 catq10-traffic 守护进程按 sample 间隔执行，
+-- 接口只读结果；首页 60 秒刷新一次，缓存 90 秒保证跨过轮询边界
+local CACHE_TTL = 90
+
 function M.traffic()
 	if not ok_traffic then http.fail("流量模块不可用", 500) return end
+	local ts, body = util.cache_read("traffic")
+	if ts and os.time() - ts < CACHE_TTL then
+		http.raw(body)
+		return
+	end
 	local cfg = traffic.config()
 	local st
 	if traffic.lock(3000) then
@@ -20,7 +30,10 @@ function M.traffic()
 	else
 		st = traffic.load_state()
 	end
-	http.out(traffic.usage(cfg, st))
+	local data = traffic.usage(cfg, st)
+	local js = jsonc.stringify(data)
+	util.cache_write("traffic", js)
+	http.raw(js)
 end
 
 function M.traffic_set(a)
@@ -49,6 +62,7 @@ function M.traffic_set(a)
 		return
 	end
 	traffic.save_config(cfg)
+	util.cache_del("traffic")
 	session.audit("traffic.set", string.format("enabled=%s quota=%dMB billing=%d cutoff=%s",
 		tostring(cfg.enabled), cfg.quota_mb, cfg.billing_day, tostring(cfg.cutoff)))
 	http.out({ ok = true, config = cfg })
@@ -58,6 +72,7 @@ function M.traffic_reset(a)
 	if not ok_traffic then http.fail("流量模块不可用", 500) return end
 	if a.body.confirm ~= true then http.fail("重置流量统计需要二次确认", 400) return end
 	local st = traffic.reset()
+	util.cache_del("traffic")
 	session.audit("traffic.reset", "reset counters")
 	http.out({ ok = true, state = st })
 end
