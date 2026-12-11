@@ -36,7 +36,7 @@ function M.traffic_set(a)
 	cfg.enabled = b.enabled and true or false
 	if b.quota_mb ~= nil then
 		local q = tonumber(b.quota_mb)
-		if not q or q < 0 or q > 1048576 then http.fail("套餐额度无效", 400) return end
+		if not q or q < 0 or q > 10485760 then http.fail("套餐额度无效", 400) return end
 		cfg.quota_mb = math.floor(q)
 	end
 	if b.billing_day ~= nil then

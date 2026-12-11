@@ -180,6 +180,14 @@
     return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
   }
 
+  // 实时速率：最小单位用 KB，避免出现 700 B/s 这类读数
+  function fmtRate(n) {
+    const kb = Math.max(0, Number(n) || 0) / 1024;
+    if (kb < 1024) return (kb < 10 ? kb.toFixed(1) : Math.round(kb)) + ' KB/s';
+    const mb = kb / 1024;
+    return (mb < 10 ? mb.toFixed(2) : mb.toFixed(1)) + ' MB/s';
+  }
+
   function fmtGB(bytes) {
     const n = Number(bytes) || 0;
     if (n >= 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
@@ -215,8 +223,8 @@
       if (dt >= 1) {
         const down = pickDelta(rx, lastNetSample.rx, ld, lastNetSample.ld, ts) / dt;
         const up = pickDelta(tx, lastNetSample.tx, lu, lastNetSample.lu, ts) / dt;
-        $('rate-down').textContent = fmtBytes(down) + '/s';
-        $('rate-up').textContent = fmtBytes(up) + '/s';
+        $('rate-down').textContent = fmtRate(down);
+        $('rate-up').textContent = fmtRate(up);
       }
     } else {
       // 首次只有基准值：1.2 秒后强制重建一次（跳过服务端 3 秒缓存），尽快显示速率

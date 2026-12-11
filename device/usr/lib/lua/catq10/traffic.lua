@@ -95,7 +95,7 @@ function M.config()
 	local sample = num("sample", 60)
 	return {
 		enabled = t.enabled == true or t.enabled == 1 or t.enabled == "1",
-		quota_mb = math.max(0, math.min(1048576, math.floor(quota))),
+		quota_mb = math.max(0, math.min(10485760, math.floor(quota))),
 		billing_day = math.max(1, math.min(28, math.floor(billing))),
 		cutoff = t.cutoff ~= false,
 		sample = math.max(10, math.min(600, math.floor(sample))),
