@@ -309,8 +309,8 @@
     const ambrUl = fmtAmbr(qos.ul_kbps);
     const ambrDlEl = $('ambr-down');
     const ambrUlEl = $('ambr-up');
-    if (ambrDlEl) ambrDlEl.textContent = ambrDl ? '签约 ' + ambrDl : '';
-    if (ambrUlEl) ambrUlEl.textContent = ambrUl ? '签约 ' + ambrUl : '';
+    if (ambrDlEl) ambrDlEl.textContent = ambrDl || '';
+    if (ambrUlEl) ambrUlEl.textContent = ambrUl || '';
 
     const ratMode = d.lock && d.lock.rat;
     $('rat-current').textContent = '（' + (RAT_SHORT[rat] || '未知') + '）';
