@@ -1,0 +1,296 @@
+-- Cat Q10 控制台：设备状态聚合（build_status）与单飞缓存
+local util = require "catq10.util"
+local at = require "catq10.at"
+local http = require "catq10.http"
+local jsonc = require "luci.jsonc"
+
+local M = {}
+
+-- 两次 /proc/stat 采样求 CPU 使用率（首次调用返回 nil）
+local function cpu_usage()
+	local cpu = util.rf("/proc/stat"):match("^cpu%s+([^\r\n]+)")
+	if not cpu then return nil end
+	local vals = {}
+	for v in cpu:gmatch("%d+") do vals[#vals + 1] = tonumber(v) end
+	local idle = (vals[4] or 0) + (vals[5] or 0)
+	local total = 0
+	for i = 1, math.min(8, #vals) do total = total + vals[i] end
+
+	local _, prev = util.cache_read("cpu")
+	util.cache_write("cpu", idle .. " " .. total)
+
+	if not prev then return nil end
+	local pidle, ptotal = prev:match("^(%d+)%s+(%d+)")
+	pidle, ptotal = tonumber(pidle), tonumber(ptotal)
+	if not ptotal or total <= ptotal then return nil end
+	local usage = (1 - (idle - pidle) / (total - ptotal)) * 100
+	if usage < 0 then usage = 0 elseif usage > 100 then usage = 100 end
+	return math.floor(usage + 0.5)
+end
+
+local function read_temp(raw)
+	raw = raw or util.sh('for z in /sys/class/thermal/thermal_zone*; do echo "$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)"; done')
+	local t = {}
+	for name, val in raw:gmatch("([^=\r\n]+)=([^\r\n]*)") do
+		local n = tonumber(val)
+		if n then t[util.trim(name)] = string.format("%.1f", n / 1000) end
+	end
+	return t
+end
+
+function M.build()
+	-- 所有外部命令合成一次 shell 调用，避免每次 popen 的进程启动开销
+	local batch = util.sh("(\n" .. table.concat({
+		"echo @@EC@@; " .. at.ATCLI .. " 'AT+ECELL'",
+		"echo @@OP@@; " .. at.CRICLI .. " operator",
+		"echo @@RAT@@; " .. at.CRICLI .. " rat",
+		"echo @@BAND@@; " .. at.CRICLI .. " band",
+		"echo @@CI@@; " .. at.CRICLI .. " get_cell_info",
+		"echo @@CM@@; " .. at.CRICLI .. " get_ca_meas",
+		"echo @@WS@@; " .. at.CRICLI .. " wwan_stats",
+		"echo @@WC@@; " .. at.CRICLI .. " wwan_config",
+		"echo @@ATT@@; " .. at.CRICLI .. " attach_state",
+		"echo @@QOS@@; " .. at.ATCLI .. " 'AT+C5GQOSRDP=1'",
+		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
+			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
+		"echo @@UNAME@@; uname -r"
+	}, "\n") .. "\n)", 25)
+
+	local sec, cur = {}, nil
+	for line in batch:gmatch("[^\r\n]+") do
+		local k = line:match("^@@([%u_]+)@@$")
+		if k then
+			cur = k
+			sec[k] = {}
+		elseif cur then
+			table.insert(sec[cur], line)
+		end
+	end
+	local function part(k)
+		return table.concat(sec[k] or {}, "\n")
+	end
+
+	local cell = at.parse_ecell(part("EC"))
+	local pci = cell and cell.pci or nil
+	local arfcn = cell and cell.arfcn or nil
+	local tac_hex = ((cell and cell.tac_hex) or ""):gsub("[^%x]", "")
+	local tac = tac_hex ~= "" and ("0x" .. tac_hex) or nil
+
+	local op_raw = part("OP")
+	local op_name, op_mcc = op_raw:match("([^\r\n]-)%s*%((%d+)%)")
+	local rat = util.trim(part("RAT"):match("RAT:%s*(%w+)") or "")
+	local band_raw = part("BAND")
+	local band = util.tonum(band_raw:match("NR5G%s+Band%s+(%d+)"))
+		or util.tonum(band_raw:match("LTE%s+E-?UTRAN Band%s+(%d+)"))
+	local bw = band_raw:match("NR5G%s+(%d+%s*MHz)") or band_raw:match("LTE%s+([%d%.]+%s*MHz)")
+	bw = bw and util.trim(bw) or nil
+
+	-- get_ca_meas 只给 RSRP/rank；get_cell_info 给 band/PCI/ARFCN/带宽，按载波序号合并
+	local meas = at.parse_ca_meas(part("CM"))
+	local ci = at.parse_cell_info(part("CI"))
+	local ca_list = {}
+	local pcc = {
+		role = "PCELL",
+		rat = rat ~= "" and rat or nil,
+		band = ci.pcc.band or band,
+		pci = ci.pcc.pci or pci,
+		arfcn = ci.pcc.arfcn or arfcn,
+		bw = bw and util.tonum(bw:match("([%d%.]+)"))
+	}
+	if meas[1] then
+		pcc.rsrp = meas[1].rsrp
+		pcc.rank = meas[1].rank
+		pcc.path_loss = meas[1].path_loss
+	end
+	ca_list[1] = pcc
+
+	for i, s in ipairs(ci.sccs) do
+		local c = {
+			role = s.role,
+			rat = pcc.rat,
+			band = s.band,
+			pci = s.pci,
+			arfcn = s.arfcn,
+			-- 带宽码相同则复用主载波带宽，避免猜错
+			bw = (s.bw_code and ci.pcc.bw_code == s.bw_code) and pcc.bw or nil,
+			state = s.state
+		}
+		local mm = meas[i + 1]
+		if mm then
+			c.rsrp = mm.rsrp
+			c.rank = mm.rank
+			c.path_loss = mm.path_loss
+		end
+		ca_list[#ca_list + 1] = c
+	end
+	-- get_cell_info 不可用时退回测量表（只有 RSRP）
+	if #ci.sccs == 0 and #meas > 1 then
+		for i = 2, #meas do ca_list[#ca_list + 1] = meas[i] end
+	end
+
+	local att = part("ATT")
+	local cs = util.trim(att:match("CS State:%s*([^\r\n]+)") or "")
+	local ps = util.trim(att:match("PS State:%s*([^\r\n]+)") or "")
+
+	local wstats = part("WS")
+	local tx, rx = wstats:match("bytes:%s*%(%s*(%d+)%s*/%s*(%d+)%s*%)")
+
+	-- 客户端转发的下行/上行实时计数在 rndis0；ccmni 计数由 modem 周期性汇总
+	local rd_rx = util.tonum(util.rf("/sys/class/net/rndis0/statistics/rx_bytes"))
+	local rd_tx = util.tonum(util.rf("/sys/class/net/rndis0/statistics/tx_bytes"))
+	local net_ts = math.floor((tonumber(util.rf("/proc/uptime"):match("^(%S+)")) or 0) * 1000)
+
+	local wconf = part("WC")
+	local ipv4 = wconf:match("IPV4 IP address:%s*([%d%.]+)")
+	local ipv6 = wconf:match("IPV6 IP address:%s*([%x:]+)")
+	local dns1 = wconf:match("IPV4 Primary DNS:%s*([%d%.]+)")
+	local dns2 = wconf:match("IPV4 Secondary DNS:%s*([%d%.]+)")
+
+	local up = tonumber((util.rf("/proc/uptime"):match("^(%d+)") or "0"))
+	local load = util.trim(util.rf("/proc/loadavg"):match("^(%S+ %S+ %S+)") or "")
+	local meminfo = util.rf("/proc/meminfo")
+	local mem_total = tonumber(meminfo:match("MemTotal:%s*(%d+)") or "")
+	local mem_avail = tonumber(meminfo:match("MemAvailable:%s*(%d+)") or "")
+
+	local temps = read_temp(part("TEMP"))
+	local battery_cap = tonumber(util.rf("/sys/class/power_supply/rt9467-charger/capacity"))
+	local battery_status = util.rf("/sys/class/power_supply/rt9467-charger/status")
+
+	local release = util.rf("/etc/openwrt_release")
+
+	local qos = at.parse_qos(part("QOS"))
+
+	return {
+		ok = true,
+		device = {
+			model = util.rf("/proc/sys/kernel/hostname"),
+			project = util.rf("/proc/cei_project_id"),
+			sw = util.rf("/proc/cei_sw_version"),
+			kernel = util.trim(part("UNAME")),
+			openwrt = release:match("DISTRIB_RELEASE='([^']+)'") or "-"
+		},
+		sim = {
+			operator = op_name and util.trim(op_name) or nil,
+			mccmnc = op_mcc
+		},
+		signal = {
+			rat = rat ~= "" and rat or nil,
+			rsrp = cell and cell.rsrp or nil,
+			snr = cell and cell.sinr or nil
+		},
+		cell = {
+			pci = pci,
+			arfcn = arfcn,
+			band = band,
+			bw = bw,
+			tac = tac,
+			rat = rat ~= "" and rat or nil
+		},
+		attach = { cs = cs ~= "" and cs or nil, ps = ps ~= "" and ps or nil },
+		net = {
+			ipv4 = ipv4,
+			ipv6 = ipv6,
+			dns1 = dns1,
+			dns2 = dns2,
+			tx = util.tonum(tx),
+			rx = util.tonum(rx),
+			rd_tx = rd_tx,
+			rd_rx = rd_rx,
+			ts = net_ts
+		},
+		neighbor_count = cell and cell.neighbors or nil,
+		cells = (cell and cell.list) or {},
+		ca = { count = #ca_list, scc = math.max(0, #ca_list - 1), list = ca_list },
+		qos = qos,
+		uptime = up,
+		load = load,
+		mem = { total = mem_total, available = mem_avail },
+		temp = { soc = temps["soc_max"], md5g = temps["md_5g"] },
+		battery = { capacity = battery_cap, status = battery_status ~= "" and battery_status or nil },
+		pending = (function()
+			local s = util.rf("/tmp/cq10_pending")
+			local id, _, exp = s:match("^(%S+)\t(.-)\t(%d+)")
+			if not id then return nil end
+			return { id = id, remain = math.max(0, (tonumber(exp) or 0) - os.time()) }
+		end)(),
+		lock = (function()
+			local ok, parsed = pcall(jsonc.parse, util.rf("/data/catq10/radio_state.json"))
+			if ok and type(parsed) == "table" then
+				return {
+					rat = parsed.last and parsed.last.mode or nil,
+					band = parsed.band,
+					cell = parsed.cell
+				}
+			end
+			return {}
+		end)(),
+		server_time = os.date("%Y-%m-%d %H:%M:%S"),
+		cpu = cpu_usage(),
+		stale = (part("WS") == "" or part("CI") == "")
+	}
+end
+
+function M.handle()
+	local ts, body = util.cache_read("status")
+	if ts and os.time() - ts < 2 then
+		http.raw(body)
+		return
+	end
+
+	-- 单飞：同一时刻只放一个请求去读 modem，其余请求直接复用旧缓存，
+	-- 避免多标签页 / 多客户端同时轮询把 AT、CRI 通道打满
+	local LOCK = "/tmp/cq10_status.lock"
+	local got = false
+	for i = 1, 40 do
+		local r = os.execute("mkdir " .. LOCK .. " 2>/dev/null")
+		if r == 0 or r == true then
+			got = true
+			break
+		end
+		if body then
+			http.raw(body)
+			return
+		end
+		-- 清理异常退出残留的锁（超过 30 秒）
+		if i % 20 == 0 then
+			local p = io.popen("stat -c %Y " .. LOCK .. " 2>/dev/null")
+			local mt = p and tonumber(p:read("*l") or "") or nil
+			if p then p:close() end
+			if mt and os.time() - mt > 30 then
+				os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+			end
+		end
+		os.execute("sleep 0.05")
+	end
+	if got then
+		local ok, res = pcall(M.build)
+		os.execute("rmdir " .. LOCK .. " 2>/dev/null")
+		if ok and type(res) == "table" then
+			local js = jsonc.stringify(res)
+			util.cache_write("status", js)
+			http.raw(js)
+			return
+		end
+		local _, last = util.cache_read("status")
+		if last then
+			http.raw(last)
+			return
+		end
+		http.fail("读取设备状态失败: " .. tostring(res), 500)
+		return
+	end
+	-- 完全没有缓存且迟迟抢不到锁：退化为直接构建，避免页面空白
+	local ok, res = pcall(M.build)
+	if ok and type(res) == "table" then
+		local js = jsonc.stringify(res)
+		util.cache_write("status", js)
+		http.raw(js)
+		return
+	end
+	http.fail("读取设备状态失败: " .. tostring(res), 500)
+end
+
+-- 路由按 method 名取函数
+M.status = M.handle
+
+return M

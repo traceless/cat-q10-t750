@@ -14,11 +14,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 WEB_DIR = os.path.join(ROOT, "web")
 API_LUA = os.path.join(ROOT, "device", "api.lua")
+API_MOD_DIR = os.path.join(ROOT, "device", "usr", "lib", "lua", "catq10")
 MENU_JSON = os.path.join(ROOT, "device", "menu.d", "60_catq10.json")
 VIEW_JS = os.path.join(ROOT, "device", "luci-static", "view", "catq10", "console.js")
 FWD_LUA = os.path.join(ROOT, "device", "usr", "lib", "catq10", "forward.lua")
 FWD_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10forward")
-TRAFFIC_LUA = os.path.join(ROOT, "device", "usr", "lib", "lua", "catq10", "traffic.lua")
 TRAFFIC_DAEMON = os.path.join(ROOT, "device", "usr", "lib", "catq10", "traffic_daemon.lua")
 TRAFFIC_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10traffic")
 IMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10ims")
@@ -33,11 +33,11 @@ DST_WEB = "/www_app"
 DST_APP_LINK = "/www_phoneapp/app"
 DST_LEGACY_WEB = "/www_phoneapp/console"
 DST_API = "/www/cgi-bin/api.lua"
+DST_API_MOD_DIR = "/usr/lib/lua/catq10"
 DST_MENU = "/usr/share/luci/menu.d/60_catq10.json"
 DST_VIEW = "/www/luci-static/resources/view/catq10/console.js"
 DST_FWD_LUA = "/usr/lib/catq10/forward.lua"
 DST_FWD_INIT = "/etc/init.d/catq10forward"
-DST_TRAFFIC_LUA = "/usr/lib/lua/catq10/traffic.lua"
 DST_TRAFFIC_DAEMON = "/usr/lib/catq10/traffic_daemon.lua"
 DST_TRAFFIC_INIT = "/etc/init.d/catq10traffic"
 DST_IMS_INIT = "/etc/init.d/catq10ims"
@@ -48,8 +48,8 @@ DST_SMS_HANDLER = "/sbin/sms_handler"
 
 # 部署前备份，回滚时优先从备份恢复
 BACKUP_DIR = "/data/catq10/backup/last"
-BACKUP_PATHS = [DST_WEB, DST_API, DST_MENU, DST_VIEW, DST_FWD_LUA, DST_FWD_INIT,
-                DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
+BACKUP_PATHS = [DST_WEB, DST_API, DST_API_MOD_DIR, DST_MENU, DST_VIEW, DST_FWD_LUA, DST_FWD_INIT,
+                DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
                 DST_SMS_SYNC, DST_SMS_SYNC_LUA, DST_SMS_INIT, DST_SMS_HANDLER]
 
 
@@ -123,8 +123,8 @@ async def connect(args):
 
 async def deploy(conn, args):
     print("== 检查目标文件 ==")
-    for f in (WEB_DIR, API_LUA, MENU_JSON, VIEW_JS, FWD_LUA, FWD_INIT,
-              TRAFFIC_LUA, TRAFFIC_DAEMON, TRAFFIC_INIT, IMS_INIT, SMS_SYNC, SMS_INIT,
+    for f in (WEB_DIR, API_LUA, API_MOD_DIR, MENU_JSON, VIEW_JS, FWD_LUA, FWD_INIT,
+              TRAFFIC_DAEMON, TRAFFIC_INIT, IMS_INIT, SMS_SYNC, SMS_INIT,
               SMS_SYNC_LUA, SMS_HANDLER):
         if not os.path.exists(f):
             print("缺少本地文件: " + f)
@@ -145,7 +145,8 @@ async def deploy(conn, args):
         await put_file(sftp, VIEW_JS, DST_VIEW, 0o644)
         await put_file(sftp, FWD_LUA, DST_FWD_LUA, 0o644)
         await put_file(sftp, FWD_INIT, DST_FWD_INIT, 0o755)
-        await put_file(sftp, TRAFFIC_LUA, DST_TRAFFIC_LUA, 0o644)
+        n = await put_tree(sftp, API_MOD_DIR, DST_API_MOD_DIR)
+        print("  已上传 %d 个后端模块到 %s" % (n, DST_API_MOD_DIR))
         await put_file(sftp, TRAFFIC_DAEMON, DST_TRAFFIC_DAEMON, 0o644)
         await put_file(sftp, TRAFFIC_INIT, DST_TRAFFIC_INIT, 0o755)
         await put_file(sftp, IMS_INIT, DST_IMS_INIT, 0o755)
@@ -157,7 +158,8 @@ async def deploy(conn, args):
         # 完整性校验：UBIFS 断电/重启可能丢写，表现为文件变成 0 字节
         key_files = [(os.path.join(WEB_DIR, "index.html"), DST_WEB + "/index.html"),
                      (os.path.join(WEB_DIR, "js", "core.js"), DST_WEB + "/js/core.js"),
-                     (API_LUA, DST_API)]
+                     (API_LUA, DST_API),
+                     (os.path.join(API_MOD_DIR, "status.lua"), DST_API_MOD_DIR + "/status.lua")]
         bad = []
         for attempt in (1, 2):
             bad = []
@@ -262,9 +264,10 @@ async def rollback(conn):
             await run(conn, "rm -rf " + p, quiet=True)
         await run(conn, "rm -f " + DST_APP_LINK, quiet=True)
         for p in (DST_API, DST_MENU, DST_FWD_LUA, DST_FWD_INIT,
-                  DST_TRAFFIC_LUA, DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
+                  DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
                   DST_SMS_SYNC, DST_SMS_INIT):
             await run(conn, "rm -f " + p, quiet=True)
+        await run(conn, "rm -rf " + DST_API_MOD_DIR, quiet=True)
         # sms_handler 属于固件文件，从只读固件还原原版
         await run(conn, "cp -a /rom/sbin/sms_handler " + DST_SMS_HANDLER, quiet=True)
 
