@@ -268,6 +268,13 @@
     return '载波聚合 · ' + list.length + 'CC' + (scc ? ' · ' + scc : '');
   }
 
+  // 签约速率（AMBR）单位是 kbps，头部空间有限用紧凑写法
+  function fmtAmbr(kbps) {
+    const n = Number(kbps) || 0;
+    if (n <= 0) return null;
+    return n >= 1000000 ? (n / 1000000).toFixed(2) + 'G' : Math.round(n / 1000) + 'M';
+  }
+
   function render(d) {
     lastStatus = d;
     const dev = d.device || {};
@@ -296,6 +303,18 @@
       ratText,
       cell.band ? ('n' + cell.band) : ''
     ].filter(Boolean).join(' · ');
+
+    const ambrEl = $('rate-ambr');
+    if (ambrEl) {
+      const qos = d.qos || {};
+      const dl = fmtAmbr(qos.dl_kbps);
+      const ul = fmtAmbr(qos.ul_kbps);
+      ambrEl.textContent = dl ? ('↓' + dl + ' ↑' + ul) : '—';
+      ambrEl.parentNode.parentNode.title = dl
+        ? '签约速率：下行 ' + (qos.dl_kbps / 1000) + ' Mbps / 上行 ' + (qos.ul_kbps / 1000) +
+          ' Mbps（AMBR，5QI ' + (qos.qi || '-') + '）'
+        : '签约速率：当前网络未下发';
+    }
 
     const ratMode = d.lock && d.lock.rat;
     $('rat-current').textContent = '（' + (RAT_SHORT[rat] || '未知') + '）';

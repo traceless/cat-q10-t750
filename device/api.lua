@@ -289,6 +289,7 @@ local function build_status()
 		"echo @@WS@@; " .. CRICLI .. " wwan_stats",
 		"echo @@WC@@; " .. CRICLI .. " wwan_config",
 		"echo @@ATT@@; " .. CRICLI .. " attach_state",
+		"echo @@QOS@@; " .. ATCLI .. " 'AT+C5GQOSRDP=1'",
 		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
 			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
 		"echo @@UNAME@@; uname -r"
@@ -396,6 +397,24 @@ local function build_status()
 
 	local release = rf("/etc/openwrt_release")
 
+	-- 签约速率：AT+C5GQOSRDP=<cid> 返回
+	-- +C5GQOSRDP: <cid>,<5QI>,<DL_GBR>,<UL_GBR>,<DL_MBR>,<UL_MBR>,<DL_AMBR>,<UL_AMBR>（kbps）
+	local qos = nil
+	local qline = part("QOS"):match("%+C5GQOSRDP:([^\r\n]*)")
+	if qline then
+		local qf, i = {}, 1
+		for v in (qline .. ","):gmatch("([^,]*),") do
+			qf[i] = v
+			i = i + 1
+		end
+		qos = {
+			cid = tonum(qf[1]),
+			qi = tonum(qf[2]),
+			dl_kbps = tonum(qf[7]),
+			ul_kbps = tonum(qf[8])
+		}
+	end
+
 	return {
 		ok = true,
 		device = {
@@ -437,6 +456,7 @@ local function build_status()
 		neighbor_count = cell and cell.neighbors or nil,
 		cells = (cell and cell.list) or {},
 		ca = { count = #ca_list, scc = math.max(0, #ca_list - 1), list = ca_list },
+		qos = qos,
 		uptime = up,
 		load = load,
 		mem = { total = mem_total, available = mem_avail },
