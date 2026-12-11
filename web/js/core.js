@@ -125,7 +125,7 @@
     polling = setInterval(function () {
       if (document.hidden || inFlight) return;
       loadStatus();
-    }, 3000);
+    }, 5000);
     dashTrafficTimer = setInterval(loadDashTraffic, 60000);
   }
 
@@ -187,20 +187,19 @@
     return Math.round(n / 1024) + ' KB';
   }
 
-  // 转发（客户端）流量的实时计数在 rndis0；ccmni/wwan_stats 只在周期汇总时跳变。
-  // 路由器本机自身流量则实时走 ccmni。按窗口在两个计数源之间选择。
-  const RNDIS_MIN = 65536;   // 单窗口增量超过 64KB 才认为 rndis0 在承载转发流量
+  // 转发（客户端）流量的实时计数在 rndis0；ccmni/wwan_stats 由 modem 周期性汇总，
+  // 窗口内经常没变化。只要 rndis0 有增量就优先用它，避免低速时恒显示 0。
   let lastRndisTs = 0;
 
   function pickDelta(cur, prev, rcur, rprev, now) {
     const d = Math.max(0, cur - prev);
     const rd = Math.max(0, rcur - rprev);
-    if (rd >= RNDIS_MIN) {
+    if (rd > 0) {
       lastRndisTs = now;
       return rd;
     }
-    // 转发流量刚结束的几秒内，ccmni 会补报此前累计的字节，忽略这次跳变
-    if (now - lastRndisTs < 6000) return rd;
+    // ccmni 会在转发结束后补报累计字节，这段时间内不采信它的跳变
+    if (now - lastRndisTs < 6000) return 0;
     return d;
   }
 
@@ -219,6 +218,11 @@
         $('rate-down').textContent = fmtBytes(down) + '/s';
         $('rate-up').textContent = fmtBytes(up) + '/s';
       }
+    } else {
+      // 首次只有基准值：等缓存过期后补一次采样，尽快显示出速率
+      setTimeout(function () {
+        if (!document.hidden) loadStatus();
+      }, 3200);
     }
     lastNetSample = { ts: ts, tx: tx, rx: rx, rtx: rtx, rrx: rrx };
   }
