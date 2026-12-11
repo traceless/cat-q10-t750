@@ -2,11 +2,14 @@
 # Cat Q10 控制台部署脚本（M0）
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import posixpath
+import re
 import shlex
 import sys
+import tempfile
 
 import asyncssh
 
@@ -78,12 +81,40 @@ async def put_tree(sftp, local_dir, remote_dir):
             remote_dir, rel.replace(os.sep, "/"))
         await ensure_dir(sftp, rdir)
         for fn in filenames:
+            if fn.startswith(".") or fn.startswith("._"):
+                continue
             lp = os.path.join(dirpath, fn)
             rp = posixpath.join(rdir, fn)
             await sftp.put(lp, rp)
             await sftp.chmod(rp, 0o644)
             count += 1
     return count
+
+
+def stamp_index():
+    """给 index.html 里的 css/js 引用加 ?v=<内容哈希>，配合静态资源的长缓存。
+
+    返回生成了版本戳的临时文件路径，仓库里的 index.html 保持原样。
+    """
+    path = os.path.join(WEB_DIR, "index.html")
+    with open(path, "r", encoding="utf-8") as f:
+        html = f.read()
+
+    def repl(m):
+        attr, url = m.group(1), m.group(2)
+        lp = os.path.join(WEB_DIR, url.replace("/", os.sep))
+        try:
+            with open(lp, "rb") as fh:
+                digest = hashlib.sha1(fh.read()).hexdigest()[:8]
+        except OSError:
+            return m.group(0)
+        return '%s="%s?v=%s"' % (attr, url, digest)
+
+    html = re.sub(r'(href|src)="([^"?]+\.(?:css|js))"', repl, html)
+    fd, tmp = tempfile.mkstemp(prefix="cq10-index-", suffix=".html")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(html)
+    return tmp
 
 
 async def run(conn, cmd, quiet=False):
@@ -137,9 +168,11 @@ async def deploy(conn, args):
     await backup_existing(conn)
 
     print("== 上传前端 ==")
+    index_stamped = stamp_index()
     async with conn.start_sftp_client() as sftp:
         n = await put_tree(sftp, WEB_DIR, DST_WEB)
         print("  已上传 %d 个文件到 %s" % (n, DST_WEB))
+        await put_file(sftp, index_stamped, DST_WEB + "/index.html", 0o644)
         await put_file(sftp, API_LUA, DST_API, 0o755)
         await put_file(sftp, MENU_JSON, DST_MENU, 0o644)
         await put_file(sftp, VIEW_JS, DST_VIEW, 0o644)
@@ -156,7 +189,7 @@ async def deploy(conn, args):
         await put_file(sftp, SMS_HANDLER, DST_SMS_HANDLER, 0o755)
 
         # 完整性校验：UBIFS 断电/重启可能丢写，表现为文件变成 0 字节
-        key_files = [(os.path.join(WEB_DIR, "index.html"), DST_WEB + "/index.html"),
+        key_files = [(index_stamped, DST_WEB + "/index.html"),
                      (os.path.join(WEB_DIR, "js", "core.js"), DST_WEB + "/js/core.js"),
                      (API_LUA, DST_API),
                      (os.path.join(API_MOD_DIR, "status.lua"), DST_API_MOD_DIR + "/status.lua")]
@@ -179,6 +212,11 @@ async def deploy(conn, args):
         if bad:
             print("  [FAIL] 上传完整性校验失败: " + ", ".join(rp for _, rp in bad))
             return False
+    os.unlink(index_stamped)
+    # uhttpd 不发送 Cache-Control：把静态文件 mtime 提前，浏览器会按 Last-Modified
+    # 的 10% 做启发式缓存，从而直接命中；资源更新靠 index.html 里的 ?v= 哈希触发
+    await run(conn, "find %s -type f ! -name index.html -exec touch -t 202601010000 {} \\;" % DST_WEB,
+              quiet=True)
     # 落盘，避免异常重启后 overlay 丢写
     await run(conn, "sync", quiet=True)
     print("  后端与 LuCI 入口已上传")
@@ -204,7 +242,8 @@ async def deploy(conn, args):
     print("  完成")
 
     print("== 清理 LuCI 缓存 ==")
-    await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; mkdir -p /data/catq10", quiet=True)
+    await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; "
+                    "mkdir -p /data/catq10; find %s -name '.DS_Store' -delete" % DST_WEB, quiet=True)
     print("  完成")
 
     print("== 验证 ==")
