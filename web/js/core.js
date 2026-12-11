@@ -268,11 +268,11 @@
     return '载波聚合 · ' + list.length + 'CC' + (scc ? ' · ' + scc : '');
   }
 
-  // 签约速率（AMBR）单位是 kbps，头部空间有限用紧凑写法
+  // 签约速率（AMBR）单位是 kbps，展示成 Mbps 以免被当成流量
   function fmtAmbr(kbps) {
     const n = Number(kbps) || 0;
     if (n <= 0) return null;
-    return n >= 1000000 ? (n / 1000000).toFixed(2) + 'G' : Math.round(n / 1000) + 'M';
+    return n >= 1000000 ? (n / 1000000).toFixed(2) + ' Gbps' : Math.round(n / 1000) + ' Mbps';
   }
 
   function render(d) {
