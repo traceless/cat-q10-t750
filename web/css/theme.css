@@ -277,6 +277,13 @@ body {
   font-size: 11px;
   color: var(--cq-text-3);
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cq-speed-s .ti {
+  font-size: 12px;
 }
 
 .cq-logo {

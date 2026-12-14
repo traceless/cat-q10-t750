@@ -321,8 +321,21 @@
     const ambrUl = fmtAmbr(qos.ul_kbps);
     const ambrDlEl = $('ambr-down');
     const ambrUlEl = $('ambr-up');
-    if (ambrDlEl) ambrDlEl.textContent = ambrDl || '';
-    if (ambrUlEl) ambrUlEl.textContent = ambrUl || '';
+    // stale：切制式/锁频后 modem 不再返回签约速率，显示最后一次成功值并标记感叹号
+    const AMBR_STALE_TIP = '最近一次成功读取的值';
+    const paintAmbr = (el, text) => {
+      if (!el) return;
+      el.textContent = text || '';
+      el.title = qos.stale ? AMBR_STALE_TIP : '';
+      if (text && qos.stale) {
+        const warn = document.createElement('i');
+        warn.className = 'ti ti-alert-circle';
+        warn.title = AMBR_STALE_TIP;
+        el.appendChild(warn);
+      }
+    };
+    paintAmbr(ambrDlEl, ambrDl);
+    paintAmbr(ambrUlEl, ambrUl);
 
     const ratMode = d.lock && d.lock.rat;
     $('rat-current').textContent = '（' + (RAT_SHORT[rat] || '未知') + '）';

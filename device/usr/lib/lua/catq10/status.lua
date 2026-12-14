@@ -83,8 +83,14 @@ function M.build()
 
 	-- 签约速率只在 PDP 重建时才变，单独缓存 60 秒，避免每次轮询都占一次 AT 事务
 	local QOS_TTL = 60
+	local QOS_FAIL_TTL = 120
 	local qos_ts, qos_body = util.cache_read("qos")
 	local qos_fresh = qos_ts and (os.time() - qos_ts < QOS_TTL)
+	-- 切制式/锁频后 AT 层会丢失 cid 1 的 QoS 登记，查询持续报错；
+	-- 失败状态缓存 2 分钟，避免每次轮询都空耗一次 AT 事务
+	local qos_fail_ts = util.cache_read("qos_fail")
+	local qos_skip = (not qos_fresh) and qos_fail_ts
+		and (os.time() - qos_fail_ts < QOS_FAIL_TTL)
 
 	-- modem 汇总计数更新不频繁，单独缓存 10 秒；实时转发速率仍靠 rndis0 计数
 	local WS_TTL = 10
@@ -100,7 +106,7 @@ function M.build()
 		"echo @@RAT@@; " .. at.CRICLI .. " rat",
 		ws_cached and "echo @@WS@@; true"
 			or ("echo @@WS@@; " .. at.CRICLI .. " wwan_stats"),
-		qos_fresh and "echo @@QOS@@; true"
+		(qos_fresh or qos_skip) and "echo @@QOS@@; true"
 			or ("echo @@QOS@@; " .. at.ATCLI .. " 'AT+C5GQOSRDP=1'"),
 		"echo @@TEMP@@; for z in /sys/class/thermal/thermal_zone*; do " ..
 			"echo \"$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done",
@@ -209,10 +215,26 @@ function M.build()
 	if qos_fresh then
 		local ok, parsed = pcall(jsonc.parse, qos_body)
 		if ok and type(parsed) == "table" then qos = parsed end
-	else
+	elseif not qos_skip then
 		qos = at.parse_qos(part("QOS"))
-		-- 只缓存成功结果：读取失败（modem 未就绪）下次轮询继续重试
-		if qos then util.cache_write("qos", jsonc.stringify(qos)) end
+		if qos then
+			local body = jsonc.stringify(qos)
+			util.cache_write("qos", body)
+			util.cache_write("qos_last", body)
+			util.cache_del("qos_fail")
+		else
+			util.cache_write("qos_fail", "1")
+		end
+	end
+
+	-- 当前网络查不到时退回最后一次成功值，标记 stale，前端据此提示
+	if not qos then
+		local _, last_body = util.cache_read("qos_last")
+		local ok, parsed = pcall(jsonc.parse, last_body or "")
+		if ok and type(parsed) == "table" then
+			parsed.stale = true
+			qos = parsed
+		end
 	end
 
 	return {
