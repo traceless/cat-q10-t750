@@ -753,6 +753,29 @@ body {
 .sms-item .sms-body { flex: 1; min-width: 0; }
 .sms-item .sms-head { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
 .sms-item .sms-content { color: var(--cq-text); white-space: pre-wrap; word-break: break-word; }
+.sms-item .sms-content.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sms-item .sms-more { text-decoration: none; font-size: 12px; }
+.sms-item .sms-time { white-space: nowrap; }
+.list-group-item.sms-unread { box-shadow: inset 3px 0 0 #206bc4; }
+
+/* 短信条目点击反馈 */
+.list-group-item.sms-row {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+.list-group-item.sms-row:hover { background: var(--cq-surface-subtle); }
+.list-group-item.sms-row:active { background: var(--cq-surface-muted); transform: scale(0.995); }
+.list-group-item.sms-row.sms-hit { animation: cq-sms-hit 0.5s ease; }
+@keyframes cq-sms-hit {
+  0% { background: var(--cq-accent-tint); transform: scale(0.995); }
+  100% { background: transparent; transform: scale(1); }
+}
 
 /* 图标按钮：短信卡片内使用，比 btn-sm 更大 */
 .cq-icon-btn {

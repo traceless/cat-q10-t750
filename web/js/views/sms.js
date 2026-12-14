@@ -34,7 +34,7 @@
   function renderSms() {
     if (!smsData) return;
     const list = smsData.messages || [];
-    $('sms-unread').textContent = (smsData.unread || 0) + ' 未读';
+    $('sms-unread').textContent = String(smsData.unread || 0);
     const total = list.length;
     const pages = Math.max(1, Math.ceil(total / SMS_PAGE_SIZE));
     if (smsPage > pages) smsPage = pages;
@@ -50,16 +50,19 @@
     const pageList = list.slice(start, start + SMS_PAGE_SIZE);
     $('sms-list').innerHTML = pageList.map(function (msg) {
       const ids = (msg.ids && msg.ids.length ? msg.ids : [msg.id]).join(',');
-      return '<div class="list-group-item">' +
+      const long = Array.from(msg.content || '').length > 80;
+      return '<div class="list-group-item sms-row' + (msg.read ? '' : ' sms-unread') +
+        '" data-sms-item="' + ids + '"' + (msg.read ? '' : ' data-sms-unread="1"') + '>' +
         '<div class="sms-item">' +
         '<input class="form-check-input sms-check" type="checkbox" data-sms-select="' + msg.id + '" data-sms-ids="' + ids + '">' +
         '<div class="sms-body">' +
-        '<div class="sms-head"><b>' + escHtml(msg.phone) + '</b>' +
+        '<div class="sms-head"><b class="sms-phone">' + escHtml(msg.phone) + '</b>' +
         (msg.read ? '' : '<span class="badge bg-blue-lt">未读</span>') +
-        '<span class="text-secondary small ms-auto">' + escHtml(msg.datetime) + '</span></div>' +
-        '<div class="sms-content">' + escHtml(msg.content) + '</div>' +
+        '<span class="text-secondary small ms-auto sms-time">' + escHtml(msg.datetime) + '</span></div>' +
+        '<div class="sms-content' + (long ? ' is-clamped' : '') + '">' + escHtml(msg.content) + '</div>' +
+        (long ? '<button class="btn btn-link btn-sm p-0 sms-more">展开</button>' : '') +
         '</div><div class="btn-list flex-nowrap">' +
-        (msg.read ? '' : '<button class="btn btn-sm btn-outline-secondary cq-icon-btn" data-sms-read="' + ids + '" title="标为已读"><i class="ti ti-mail-opened"></i></button>') +
+        '<button class="btn btn-sm btn-outline-secondary cq-icon-btn" data-sms-reply="' + escHtml(msg.phone) + '" title="回复"><i class="ti ti-corner-up-left"></i></button>' +
         '<button class="btn btn-sm btn-outline-danger cq-icon-btn" data-sms-del="' + ids + '" title="删除"><i class="ti ti-trash"></i></button>' +
         '</div></div></div>';
     }).join('');
@@ -291,6 +294,15 @@
     }
   }
 
+  function openCompose(phone) {
+    $('sms-number').value = phone || '';
+    $('sms-text').value = '';
+    $('sms-send-title').textContent = phone ? '回复短信' : '发送短信';
+    smsHint('发送依赖 SIM 与网络的短信业务。', 'secondary');
+    bootstrap.Modal.getOrCreateInstance($('sms-send-modal')).show();
+    setTimeout(function () { $('sms-text').focus(); }, 200);
+  }
+
   async function sendSms() {
     const number = $('sms-number').value.trim();
     const text = $('sms-text').value.trim();
@@ -306,6 +318,8 @@
       $('sms-text').value = '';
       smsHint('短信已提交发送', 'success');
       toast('短信已提交', 'success');
+      const modal = bootstrap.Modal.getInstance($('sms-send-modal'));
+      if (modal) modal.hide();
     } catch (e) {
       smsHint((e && e.message) || '发送失败', 'danger');
     } finally {
@@ -316,6 +330,7 @@
 
   function bind() {
     $('sms-send').addEventListener('click', sendSms);
+    $('sms-compose').addEventListener('click', function () { openCompose(''); });
     $('sms-refresh').addEventListener('click', async function () {
       try {
         const r = await CQAPI.smsSync();
@@ -364,14 +379,23 @@
       smsPage++; renderSms();
     });
     $('sms-list').addEventListener('click', async function (ev) {
-      const rd = ev.target.closest('[data-sms-read]');
+      const rp = ev.target.closest('[data-sms-reply]');
+      const more = ev.target.closest('.sms-more');
       const del = ev.target.closest('[data-sms-del]');
-      if (rd) {
-        try {
-          for (const id of parseSmsIds(rd.getAttribute('data-sms-read'))) await CQAPI.smsRead(id);
-          loadSms();
-        } catch (e) { toast((e && e.message) || '操作失败', 'danger'); }
-      } else if (del) {
+      const item = ev.target.closest('[data-sms-item]');
+      if (rp) {
+        openCompose(rp.getAttribute('data-sms-reply'));
+        return;
+      }
+      if (more) {
+        const box = more.previousElementSibling;
+        if (box) {
+          const clamped = box.classList.toggle('is-clamped');
+          more.textContent = clamped ? '展开' : '收起';
+        }
+        return;
+      }
+      if (del) {
         const ids = parseSmsIds(del.getAttribute('data-sms-del'));
         if (!ids.length) return;
         const ok = await confirmDialog('删除短信', '删除后不可恢复，确定删除这条短信？', '删除');
@@ -381,6 +405,30 @@
           loadSms(); toast('已删除', 'success');
         }
         catch (e) { toast((e && e.message) || '删除失败', 'danger'); }
+        return;
+      }
+      // 点击短信内容即标为已读（勾选框与按钮除外），先给出即时反馈再请求接口
+      if (item && !ev.target.closest('input')) {
+        item.classList.remove('sms-hit');
+        void item.offsetWidth;
+        item.classList.add('sms-hit');
+        setTimeout(function () { item.classList.remove('sms-hit'); }, 500);
+        if (item.getAttribute('data-sms-unread') === '1') {
+          item.removeAttribute('data-sms-unread');
+          item.classList.remove('sms-unread');
+          const badge = item.querySelector('.sms-head .badge');
+          if (badge) badge.remove();
+          const unreadEl = $('sms-unread');
+          unreadEl.textContent = String(Math.max(0, (parseInt(unreadEl.textContent, 10) || 0) - 1));
+          const ids = parseSmsIds(item.getAttribute('data-sms-item'));
+          try {
+            for (const id of ids) await CQAPI.smsRead(id);
+            await loadSms();
+          } catch (e) {
+            toast((e && e.message) || '操作失败', 'danger');
+            loadSms();
+          }
+        }
       }
     });
   }
