@@ -102,6 +102,44 @@
     fillLan(Object.assign({ dhcp: true }, LAN_DEFAULT));
   }
 
+  /* ---------- IPv6 公网访问 ---------- */
+
+  async function loadV6fw() {
+    try {
+      const d = await CQAPI.ipv6fw();
+      $('v6fw-forward').checked = !!d.forward;
+      $('v6fw-wan').textContent = d.wan_ipv6 || '未获取到公网 IPv6';
+      const st = $('v6fw-state');
+      st.className = 'badge ' + (d.forward ? 'bg-green-lt' : 'bg-secondary-lt');
+      st.textContent = d.forward ? '已开放' : '已关闭';
+    } catch (e) {
+      if (e && e.code === 401) { showLogin(); return; }
+      toast((e && e.message) || '读取 IPv6 访问状态失败', 'danger');
+    }
+  }
+
+  async function toggleV6fw() {
+    const on = $('v6fw-forward').checked;
+    if (on) {
+      const ok = await confirmDialog('开放 IPv6 入站',
+        '开启后公网可通过 IPv6 访问局域网内所有设备的所有端口，存在暴露风险。确定开启？', '开启');
+      if (!ok) { $('v6fw-forward').checked = false; return; }
+    }
+    try {
+      const r = await CQAPI.ipv6fwSet({ forward: on });
+      $('v6fw-status').classList.remove('d-none');
+      $('v6fw-status').className = 'alert alert-' + (r.forward ? 'warning' : 'success') + ' mt-3';
+      $('v6fw-status').textContent = r.forward
+        ? '已开放 IPv6 入站转发，公网可直接访问局域网设备。'
+        : '已关闭 IPv6 入站转发，公网访问被拦截。';
+      toast(r.forward ? '已开放 IPv6 入站转发' : '已关闭 IPv6 入站转发', 'success');
+      loadV6fw();
+    } catch (e) {
+      $('v6fw-forward').checked = !on;
+      toast((e && e.message) || '设置失败', 'danger');
+    }
+  }
+
   /* ---------- 系统信息 ---------- */
 
   function renderSystem(s) {
@@ -235,6 +273,7 @@
     $('lan-dhcp').addEventListener('change', lanDhcpToggle);
     $('lan-save').addEventListener('click', saveLan);
     $('lan-default').addEventListener('click', resetLan);
+    $('v6fw-forward').addEventListener('change', toggleV6fw);
     $('sys-log-refresh').addEventListener('click', loadLogs);
     $('sys-audit-refresh').addEventListener('click', loadAudit);
     $('sys-audit-filter').addEventListener('input', function () {
@@ -285,7 +324,7 @@
   }
 
   function show() {
-    loadSystem(); loadLogs(); loadAudit(); loadLan();
+    loadSystem(); loadLogs(); loadAudit(); loadLan(); loadV6fw();
   }
 
   CQ.register('system', { init: bind, show: show });

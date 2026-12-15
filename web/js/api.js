@@ -203,6 +203,14 @@
 
     at: function (cmd) {
       return request('at', { method: 'POST', body: { cmd: cmd } });
+    },
+
+    ipv6fw: function () {
+      return request('ipv6fw');
+    },
+
+    ipv6fwSet: function (payload) {
+      return request('ipv6fw_set', { method: 'POST', body: payload });
     }
   };
 })();

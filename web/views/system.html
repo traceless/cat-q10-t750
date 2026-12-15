@@ -96,6 +96,27 @@
               <div class="col-12">
                 <div class="card">
                   <div class="card-header">
+                    <h3 class="card-title">IPv6 公网访问</h3>
+                    <div class="card-actions">
+                      <span class="badge bg-secondary-lt" id="v6fw-state">读取中…</span>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="cq-kv"><span>公网 IPv6</span><b class="text-break" id="v6fw-wan">-</b></div>
+                    <div class="form-check form-switch mt-3">
+                      <input class="form-check-input" type="checkbox" id="v6fw-forward">
+                      <label class="form-check-label" for="v6fw-forward">允许公网 IPv6 访问局域网设备</label>
+                    </div>
+                    <div class="text-secondary small mt-2">
+                      开启后，蜂窝网络的 IPv6 流量可转发到 USB / 网口下的设备（不限制端口）；板子自身的管理端口（22 / 80 等）仍不对公网开放。
+                    </div>
+                    <div class="alert alert-warning mt-3 d-none" id="v6fw-status"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
                     <h3 class="card-title">审计日志</h3>
                     <div class="card-actions">
                       <input class="form-control form-control-sm me-1" id="sys-audit-filter"
