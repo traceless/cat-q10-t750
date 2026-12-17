@@ -413,7 +413,7 @@
       viewModules[currentView].hide();
     }
     currentView = name;
-    const views = { dashboard: 'view-dashboard', band: 'view-band', network: 'view-network', wifi: 'view-wifi', sms: 'view-sms', traffic: 'view-traffic', speed: 'view-speed', system: 'view-system', at: 'view-at' };
+    const views = { dashboard: 'view-dashboard', band: 'view-band', network: 'view-network', wifi: 'view-wifi', sms: 'view-sms', traffic: 'view-traffic', system: 'view-system', at: 'view-at' };
     Object.keys(views).forEach(function (k) {
       $(views[k]).classList.toggle('d-none', k !== name);
     });
@@ -428,8 +428,7 @@
       network: ['网络', '局域网地址、DHCP 与 IPv6 公网访问'],
       wifi: ['WiFi', '2.4G / 5G 无线设置'],
       sms: ['短信', '收发与自动转发'],
-      traffic: ['流量', '本月用量与套餐限额'],
-      speed: ['测速', '多节点带宽与延迟测试'],
+      traffic: ['流量', '用量统计、套餐限额与测速'],
       system: ['系统信息', '硬件、WAN、资源与日志'],
       at: ['AT 终端', '底层调试与诊断']
     };
@@ -448,8 +447,9 @@
     const h = (location.hash || '').replace(/^#\/?/, '');
     if (h === '' || h === 'dashboard') return 'dashboard';
     if (h === 'cell') return 'band';
+    if (h === 'speed' || h === 'traffic/speed') return 'traffic';
     if (h === 'band' || h === 'network' || h === 'wifi' || h === 'sms' ||
-        h === 'traffic' || h === 'speed' || h === 'system' || h === 'at') return h;
+        h === 'traffic' || h === 'system' || h === 'at') return h;
     return null;
   }
 
@@ -458,7 +458,7 @@
       a.addEventListener('click', function (ev) {
         const name = a.getAttribute('data-nav');
         if (name === 'dashboard' || name === 'band' || name === 'cell' || name === 'network' ||
-            name === 'wifi' || name === 'sms' || name === 'traffic' || name === 'speed' ||
+            name === 'wifi' || name === 'sms' || name === 'traffic' ||
             name === 'system' || name === 'at') {
           ev.preventDefault();
           location.hash = '#/' + (name === 'dashboard' ? '' : name);
@@ -645,7 +645,7 @@
 
   /* ---------- 视图片段 ---------- */
 
-  const VIEW_FILES = ['dashboard', 'band', 'network', 'wifi', 'sms', 'traffic', 'speed', 'system', 'at'];
+  const VIEW_FILES = ['dashboard', 'band', 'network', 'wifi', 'sms', 'traffic', 'system', 'at'];
 
   async function loadViews() {
     const host = $('views-host');
