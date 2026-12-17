@@ -38,6 +38,7 @@ local ROUTES = {
 	traffic = "traffic_api", traffic_set = "traffic_api", traffic_reset = "traffic_api",
 
 	ipv6fw = "firewall", ipv6fw_set = "firewall",
+	passwd_set = "passwd",
 
 	speed_start = "speed", speed_latency = "speed", speed_status = "speed"
 }

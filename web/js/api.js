@@ -211,6 +211,10 @@
 
     ipv6fwSet: function (payload) {
       return request('ipv6fw_set', { method: 'POST', body: payload });
+    },
+
+    passwdSet: function (payload) {
+      return request('passwd_set', { method: 'POST', body: payload });
     }
   };
 })();
