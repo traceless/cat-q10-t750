@@ -289,7 +289,6 @@
 
   function render(d) {
     lastStatus = d;
-    const dev = d.device || {};
     const sim = d.sim || {};
     const sig = d.signal || {};
     const cell = d.cell || {};
@@ -384,8 +383,6 @@
     $('mem-bar').className = 'progress-bar ' + (memPct > 85 ? 'bg-red' : memPct > 65 ? 'bg-yellow' : 'bg-green');
     $('dash-ipv4').textContent = net.ipv4 || '-';
     updateRates(net);
-
-    $('side-kernel').textContent = dev.kernel || '-';
 
     lastCells = d.cells || [];
     if (currentView === 'band' && viewModules.band && viewModules.band.renderCells) {

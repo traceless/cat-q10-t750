@@ -91,9 +91,36 @@ async def put_tree(sftp, local_dir, remote_dir):
     return count
 
 
+WEBUI_BASE_VERSION = "1.0.0"  # 大版本号，功能发布时手动改这里
+
+
+def webui_version():
+    """WebUI 版本号：V<大版本>-r<自该版本 tag 以来的提交数>，工作区脏时加 +。
+
+    发版流程：改 WEBUI_BASE_VERSION -> git tag v<新版本> -> 部署，构建号会从 r1 重新计数。
+    """
+    import subprocess
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git"] + list(args), cwd=ROOT, stderr=subprocess.DEVNULL).decode().strip()
+
+    try:
+        try:
+            # 自当前大版本 tag 起的提交数；tag 所在的提交算 r1
+            n = int(git("rev-list", "--count", "v%s..HEAD" % WEBUI_BASE_VERSION)) + 1
+        except Exception:
+            n = int(git("rev-list", "--count", "HEAD"))
+        dirty = git("status", "--porcelain")
+        return "V%s-r%d%s" % (WEBUI_BASE_VERSION, n, "+" if dirty else "")
+    except Exception:
+        return "V%s" % WEBUI_BASE_VERSION
+
+
 def stamp_index():
     """给 index.html 里的 css/js 引用加 ?v=<内容哈希>，配合静态资源的长缓存。
 
+    同时把侧边栏的 WebUI 版本号替换成本次部署的代码版本。
     返回生成了版本戳的临时文件路径，仓库里的 index.html 保持原样。
     """
     path = os.path.join(WEB_DIR, "index.html")
@@ -111,6 +138,14 @@ def stamp_index():
         return '%s="%s?v=%s"' % (attr, url, digest)
 
     html = re.sub(r'(href|src)="([^"?]+\.(?:css|js))"', repl, html)
+
+    import datetime
+    ver = webui_version()
+    when = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    html = html.replace(
+        '<span id="side-version">-</span>',
+        '<span id="side-version" title="部署于 %s">%s</span>' % (when, ver))
+
     fd, tmp = tempfile.mkstemp(prefix="cq10-index-", suffix=".html")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(html)

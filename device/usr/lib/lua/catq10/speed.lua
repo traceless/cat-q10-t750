@@ -78,12 +78,15 @@ local function wan_counters()
 end
 
 local function speed_running()
-	local a = io.open(SPEED_META, "r")
+	local meta = util.rf(SPEED_META)
+	if meta == "" then return false end
 	local d = io.open(SPEED_DONE, "r")
-	local running = (a ~= nil and d == nil)
-	if a then a:close() end
-	if d then d:close() end
-	return running
+	if d then d:close() return false end
+	-- 脚本异常退出不会写完成标记，超过预计时长后视为已结束，避免永久卡住
+	local dir, dur, started = meta:match("\t([%w]+)\t(%d+)\t([%d%.]+)\t")
+	local limit = (tonumber(dur) or 10) * ((dir == "both") and 2 or 1) + 40
+	if tonumber(started) and (uptime_now() - tonumber(started)) > limit then return false end
+	return true
 end
 
 local function phase_file(phase)

@@ -61,6 +61,30 @@ python3 -m venv .venv
 
 访问 `http://<设备IP>/app/`。
 
+### 版本号与发版
+
+侧边栏底部显示的 `WebUI V1.0.0-r33` 就是当前部署的代码版本：
+
+- `V1.0.0` 来自 [tools/deploy.py](tools/deploy.py) 里的 `WEBUI_BASE_VERSION`，改动它表示大版本发布
+- `-r33` 是构建号，自动取「自 `v1.0.0` tag 以来的提交数 + 1」，无需手工维护
+- 末尾 `+` 表示部署时工作区有未提交改动；正常发版不应出现 `+`
+
+发版步骤：
+
+```sh
+# 1. 打 tag（版本号与 tag 必须一致：v + WEBUI_BASE_VERSION）
+git tag v1.0.0
+
+# 2. 提交并推送
+git push origin main && git push github main
+git push origin v1.0.0 && git push github v1.0.0
+
+# 3. 部署（构建号会自动从 r1 重新计数）
+./deploy.sh --host 192.168.1.1 --user root --password <SSH密码> --web-password <WebUI密码>
+```
+
+大版本升级示例：把 `WEBUI_BASE_VERSION` 改成 `1.1.0`，提交后打 `v1.1.0` tag，再部署，侧边栏会显示 `V1.1.0-r1`。
+
 回滚：
 
 ```sh
