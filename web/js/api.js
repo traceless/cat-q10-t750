@@ -215,6 +215,14 @@
 
     passwdSet: function (payload) {
       return request('passwd_set', { method: 'POST', body: payload });
+    },
+
+    speedHistory: function () {
+      return request('speed_history');
+    },
+
+    speedSamples: function () {
+      return request('speed_samples');
     }
   };
 })();

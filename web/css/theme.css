@@ -287,6 +287,12 @@ body {
   font-weight: 700;
 }
 
+/* ---------- 曲线图 ---------- */
+
+.cq-chart svg {
+  display: block;
+}
+
 .cq-logo {
   width: 48px;
   height: 48px;

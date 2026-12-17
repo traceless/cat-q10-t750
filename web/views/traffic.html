@@ -1,166 +1,181 @@
           <div id="view-traffic" class="d-none">
-            <ul class="nav nav-tabs mb-3" id="traffic-tabs">
-              <li class="nav-item">
-                <a class="nav-link active" href="#" data-traffic-tab="usage">用量</a>
-              </li>
-              <li class="nav-item">
-                <a class="nav-link" href="#" data-traffic-tab="speed">测速</a>
-              </li>
-            </ul>
-            <div data-traffic-pane="usage">
-              <div class="row row-cards">
-                <div class="col-lg-4">
-                  <div class="card">
-                    <div class="card-body">
-                      <div class="text-secondary small">本月已用</div>
-                      <div class="display-5 fw-bold" id="traffic-month">-</div>
-                      <div class="progress progress-sm mb-3">
-                        <div class="progress-bar" id="traffic-bar" style="width:0%"></div>
+            <div class="row row-cards">
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-body">
+                    <div class="d-flex flex-wrap align-items-end gap-3">
+                      <div>
+                        <div class="text-secondary small">本月已用</div>
+                        <div class="display-5 fw-bold" id="traffic-month">-</div>
                       </div>
-                      <div class="cq-kv"><span>今日已用</span><b id="traffic-day">-</b></div>
-                      <div class="cq-kv"><span>累计统计</span><b id="traffic-total">-</b></div>
-                      <div class="cq-kv"><span>统计接口</span><b id="traffic-iface">-</b></div>
-                      <div class="text-secondary small mt-2" id="traffic-status">读取中…</div>
+                      <div class="ms-auto text-end small text-secondary" id="traffic-status">读取中…</div>
                     </div>
-                  </div>
-                </div>
-                <div class="col-lg-8">
-                  <div class="card">
-                    <div class="card-header">
-                      <h3 class="card-title">套餐与限额</h3>
-                      <div class="card-actions">
-                        <button class="btn btn-outline-danger cq-icon-btn" id="traffic-reset" title="重置统计"><i class="ti ti-refresh-alert"></i></button>
-                        <button class="btn btn-primary cq-icon-btn ms-2" id="traffic-save" title="保存"><i class="ti ti-device-floppy"></i></button>
-                      </div>
+                    <div class="progress progress-sm mt-3">
+                      <div class="progress-bar" id="traffic-bar" style="width:0%"></div>
                     </div>
-                    <div class="card-body">
-                      <label class="form-check form-switch mb-3">
-                        <input class="form-check-input" type="checkbox" id="traffic-enabled">
-                        <span class="form-check-label">启用月度限额</span>
-                      </label>
-                      <div class="row g-3">
-                        <div class="col-md-6">
-                          <label class="form-label">套餐额度（GB，0 表示不限）</label>
-                          <input class="form-control" id="traffic-quota" type="number" min="0" step="0.1">
-                        </div>
-                        <div class="col-md-6">
-                          <label class="form-label">账单日（1-28）</label>
-                          <input class="form-control" id="traffic-billing" type="number" min="1" max="28">
-                        </div>
-                        <div class="col-md-6">
-                          <label class="form-label">采样间隔（秒）</label>
-                          <input class="form-control" id="traffic-sample" type="number" min="10" max="600">
-                        </div>
-                        <div class="col-md-6 d-flex align-items-end">
-                          <label class="form-check form-switch mb-2">
-                            <input class="form-check-input" type="checkbox" id="traffic-cutoff">
-                            <span class="form-check-label">超限后阻断 LAN 上网</span>
-                          </label>
-                        </div>
-                      </div>
-                      <div class="text-secondary small mt-2">超限断网只阻断 LAN 到蜂窝 WAN 的转发，管理页面、短信和内网不受影响。建议保持开启二次确认。</div>
+                    <div class="text-secondary small mt-2">
+                      今日 <b id="traffic-day">-</b> · 累计 <b id="traffic-total">-</b> · 接口 <b id="traffic-iface">-</b>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
-            <div data-traffic-pane="speed" class="d-none">
-              <div class="row row-cards">
-                <div class="col-lg-5">
-                  <div class="card">
-                    <div class="card-header"><h3 class="card-title">测速设置</h3></div>
-                    <div class="card-body">
-                      <div class="mb-3">
-                        <label class="form-label">测速方式</label>
-                        <select class="form-select" id="speed-mode">
-                          <option value="http">HTTP（清华镜像 / Cloudflare）</option>
-                          <option value="iperf">iperf3 服务器</option>
-                        </select>
+              <div class="col-lg-7" id="speed-anchor">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">测速</h3>
+                    <div class="card-actions"><span class="badge bg-secondary-lt" id="speed-state">空闲</span></div>
+                  </div>
+                  <div class="card-body">
+                    <div class="cq-chart" id="speed-chart"></div>
+                    <div class="row text-center mt-3">
+                      <div class="col-6">
+                        <div class="text-secondary small">下行（稳态平均）</div>
+                        <div class="cq-stat" id="speed-down">-</div>
+                        <div class="text-secondary small">Mbps</div>
+                        <div class="text-secondary small" id="speed-down-peak">峰值 -</div>
                       </div>
-                      <div class="mb-3" id="speed-http">
-                        <label class="form-label">下载节点</label>
-                        <select class="form-select" id="speed-node">
-                          <option value="tuna">清华镜像</option>
-                          <option value="ustc">中科大镜像</option>
-                          <option value="aliyun">阿里云镜像</option>
-                          <option value="huawei">华为云镜像</option>
-                        </select>
+                      <div class="col-6">
+                        <div class="text-secondary small">上行（稳态平均）</div>
+                        <div class="cq-stat" id="speed-up">-</div>
+                        <div class="text-secondary small">Mbps</div>
+                        <div class="text-secondary small" id="speed-up-peak">峰值 -</div>
                       </div>
-                      <div class="mb-3" id="speed-streams-box">
-                        <label class="form-label">并发连接数</label>
-                        <select class="form-select" id="speed-streams">
-                          <option value="4">4 流（推荐，多镜像并发）</option>
-                          <option value="2">2 流</option>
-                          <option value="1">1 流（单连接）</option>
-                        </select>
-                      </div>
-                      <div id="speed-iperf" class="d-none">
+                    </div>
+                    <div class="text-secondary small text-center mt-2" id="speed-latency-result">尚未测试延迟</div>
+                    <div class="text-secondary small text-center" id="speed-meta">尚未测速</div>
+                    <div class="d-flex gap-2 mt-3">
+                      <button class="btn btn-primary flex-fill" id="speed-start">开始测速</button>
+                      <button class="btn btn-outline-secondary flex-fill" id="speed-latency">延迟测试</button>
+                    </div>
+                    <button class="btn btn-link btn-sm p-0 mt-3 text-secondary" type="button"
+                      data-bs-toggle="collapse" data-bs-target="#speed-adv" aria-expanded="false">
+                      <i class="ti ti-chevron-right"></i> 高级设置
+                    </button>
+                    <div class="collapse" id="speed-adv">
+                      <div class="mt-3">
                         <div class="mb-3">
-                          <label class="form-label">iperf3 服务器</label>
-                          <select class="form-select" id="speed-server">
-                            <option value="iperf.he.net|5201">iperf.he.net（美国）</option>
-                            <option value="speedtest.uztelecom.uz|5201">speedtest.uztelecom.uz（乌兹别克）</option>
-                            <option value="ping.online.net|5201">ping.online.net（法国）</option>
-                            <option value="iperf.worldstream.nl|5201">iperf.worldstream.nl（荷兰）</option>
-                            <option value="iperf.biznetnetworks.com|5201">iperf.biznetnetworks.com（印尼）</option>
-                            <option value="__custom__">自定义服务器</option>
+                          <label class="form-label">测速方式</label>
+                          <select class="form-select" id="speed-mode">
+                            <option value="http">HTTP（清华镜像 / Cloudflare）</option>
+                            <option value="iperf">iperf3 服务器</option>
                           </select>
                         </div>
-                        <div class="row g-3 mb-3 d-none" id="speed-custom">
-                          <div class="col-8">
-                            <label class="form-label">主机</label>
-                            <input class="form-control" id="speed-host" placeholder="example.com" autocomplete="off">
+                        <div class="mb-3" id="speed-http">
+                          <label class="form-label">下载节点</label>
+                          <select class="form-select" id="speed-node">
+                            <option value="tuna">清华镜像</option>
+                            <option value="ustc">中科大镜像</option>
+                            <option value="aliyun">阿里云镜像</option>
+                            <option value="huawei">华为云镜像</option>
+                          </select>
+                        </div>
+                        <div class="mb-3" id="speed-streams-box">
+                          <label class="form-label">并发连接数</label>
+                          <select class="form-select" id="speed-streams">
+                            <option value="4">4 流（推荐，多镜像并发）</option>
+                            <option value="2">2 流</option>
+                            <option value="1">1 流（单连接）</option>
+                          </select>
+                        </div>
+                        <div id="speed-iperf" class="d-none">
+                          <div class="mb-3">
+                            <label class="form-label">iperf3 服务器</label>
+                            <select class="form-select" id="speed-server">
+                              <option value="iperf.he.net|5201">iperf.he.net（美国）</option>
+                              <option value="speedtest.uztelecom.uz|5201">speedtest.uztelecom.uz（乌兹别克）</option>
+                              <option value="ping.online.net|5201">ping.online.net（法国）</option>
+                              <option value="iperf.worldstream.nl|5201">iperf.worldstream.nl（荷兰）</option>
+                              <option value="iperf.biznetnetworks.com|5201">iperf.biznetnetworks.com（印尼）</option>
+                              <option value="__custom__">自定义服务器</option>
+                            </select>
                           </div>
-                          <div class="col-4">
-                            <label class="form-label">端口</label>
-                            <input class="form-control" id="speed-port" type="number" value="5201" min="1" max="65535">
+                          <div class="row g-3 mb-3 d-none" id="speed-custom">
+                            <div class="col-8">
+                              <label class="form-label">主机</label>
+                              <input class="form-control" id="speed-host" placeholder="example.com" autocomplete="off">
+                            </div>
+                            <div class="col-4">
+                              <label class="form-label">端口</label>
+                              <input class="form-control" id="speed-port" type="number" value="5201" min="1" max="65535">
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      <div class="row g-3 mb-3">
-                        <div class="col-6">
-                          <label class="form-label">方向</label>
-                          <select class="form-select" id="speed-direction">
-                            <option value="down">下行（下载）</option>
-                            <option value="up">上行（上传）</option>
-                          </select>
+                        <div class="row g-3">
+                          <div class="col-6">
+                            <label class="form-label">方向</label>
+                            <select class="form-select" id="speed-direction">
+                              <option value="down">下行（下载）</option>
+                              <option value="up">上行（上传）</option>
+                              <option value="both" selected>上下行（先下后上）</option>
+                            </select>
+                          </div>
+                          <div class="col-6">
+                            <label class="form-label">时长（单方向）</label>
+                            <select class="form-select" id="speed-duration">
+                              <option value="10" selected>10 秒</option>
+                              <option value="20">20 秒</option>
+                              <option value="30">30 秒</option>
+                            </select>
+                          </div>
                         </div>
-                        <div class="col-6">
-                          <label class="form-label">时长</label>
-                          <select class="form-select" id="speed-duration">
-                            <option value="5">5 秒</option>
-                            <option value="10">10 秒</option>
-                            <option value="15">15 秒</option>
-                          </select>
-                        </div>
+                        <div class="text-secondary small mt-3">HTTP 模式开箱可用：下载走所选镜像，上传走 Cloudflare；iperf3 公共节点常繁忙，失败时请改用 HTTP 或自建服务器。测速会消耗 WAN 流量。</div>
                       </div>
-                      <button class="btn btn-primary w-100" id="speed-start">开始测速</button>
-                      <button class="btn btn-outline-secondary w-100 mt-2" id="speed-latency">延迟 / 抖动测试</button>
-                      <div class="text-secondary small mt-2" id="speed-latency-result">尚未测试延迟</div>
-                      <div class="text-secondary small mt-2">HTTP 模式开箱可用：下载走所选镜像，上传走 Cloudflare；iperf3 公共节点常繁忙，失败时请改用 HTTP 或自建服务器。测速会消耗 WAN 流量。</div>
                     </div>
                   </div>
                 </div>
-                <div class="col-lg-7">
-                  <div class="card">
-                    <div class="card-header">
-                      <h3 class="card-title">测速结果</h3>
-                      <div class="card-actions"><span class="badge bg-secondary-lt" id="speed-state">空闲</span></div>
+              </div>
+              <div class="col-lg-5">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">套餐与限额</h3>
+                    <div class="card-actions">
+                      <button class="btn btn-outline-danger cq-icon-btn" id="traffic-reset" title="重置统计"><i class="ti ti-refresh-alert"></i></button>
+                      <button class="btn btn-primary cq-icon-btn ms-2" id="traffic-save" title="保存"><i class="ti ti-device-floppy"></i></button>
                     </div>
-                    <div class="card-body">
-                      <div class="row text-center mb-3">
-                        <div class="col-6">
-                          <div class="text-secondary small">下行</div>
-                          <div class="display-6 fw-bold" id="speed-down">-</div>
-                          <div class="text-secondary small">Mbps</div>
-                        </div>
-                        <div class="col-6">
-                          <div class="text-secondary small">上行</div>
-                          <div class="display-6 fw-bold" id="speed-up">-</div>
-                          <div class="text-secondary small">Mbps</div>
-                        </div>
+                  </div>
+                  <div class="card-body">
+                    <label class="form-check form-switch mb-3">
+                      <input class="form-check-input" type="checkbox" id="traffic-enabled">
+                      <span class="form-check-label">启用月度限额</span>
+                    </label>
+                    <div class="row g-3">
+                      <div class="col-12">
+                        <label class="form-label">套餐额度（GB，0 表示不限）</label>
+                        <input class="form-control" id="traffic-quota" type="number" min="0" step="0.1">
                       </div>
-                      <div class="text-secondary small" id="speed-meta">尚未测速</div>
+                      <div class="col-6">
+                        <label class="form-label">账单日（1-28）</label>
+                        <input class="form-control" id="traffic-billing" type="number" min="1" max="28">
+                      </div>
+                      <div class="col-6">
+                        <label class="form-label">采样间隔（秒）</label>
+                        <input class="form-control" id="traffic-sample" type="number" min="10" max="600">
+                      </div>
+                      <div class="col-12">
+                        <label class="form-check form-switch">
+                          <input class="form-check-input" type="checkbox" id="traffic-cutoff">
+                          <span class="form-check-label">超限后阻断 LAN 上网</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="text-secondary small mt-2">超限断网只阻断 LAN 到蜂窝 WAN 的转发，管理页面、短信和内网不受影响。</div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
+                    <h3 class="card-title">测速历史</h3>
+                    <div class="card-actions"><span class="text-secondary small">最近 5 次</span></div>
+                  </div>
+                  <div class="card-body p-0">
+                    <div class="table-responsive">
+                      <table class="table table-sm table-vcenter card-table">
+                        <thead><tr><th>时间</th><th>方式</th><th>下行</th><th>上行</th><th>延迟</th></tr></thead>
+                        <tbody id="speed-hist">
+                          <tr><td colspan="5" class="text-center text-secondary py-4">暂无测速记录</td></tr>
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 </div>

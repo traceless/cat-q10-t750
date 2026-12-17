@@ -40,7 +40,8 @@ local ROUTES = {
 	ipv6fw = "firewall", ipv6fw_set = "firewall",
 	passwd_set = "passwd",
 
-	speed_start = "speed", speed_latency = "speed", speed_status = "speed"
+	speed_start = "speed", speed_latency = "speed", speed_status = "speed",
+	speed_history = "speed", speed_samples = "speed"
 }
 
 local m = util.env("QUERY_STRING"):match("m=([%w_]+)") or ""
