@@ -6,6 +6,8 @@ local M = {}
 
 local CONFIG = "/data/catq10/traffic.json"
 local STATE = "/data/catq10/traffic_state.json"
+-- 断电可能导致主状态文件丢失/损坏，保留一份备份；加载时取有效且较新的那份
+local STATE_BAK = STATE .. ".bak"
 local LOCKDIR = "/var/lock/catq10-traffic.lua"
 local CHAIN = "CQ10_QUOTA"
 local CHAIN6 = "CQ10_QUOTA6"
@@ -108,13 +110,38 @@ end
 
 -- ---------------------------------------------------------------- state
 
+local function parse_state(path)
+	local raw = readfile(path)
+	if not raw or raw == "" then return nil end
+	local ok_parse, t = pcall(jsonc.parse, raw)
+	if not ok_parse or type(t) ~= "table" then return nil end
+	-- 没有 raw_total 说明不是可用的累计状态，直接跳过
+	if type(t.raw_total) ~= "number" then return nil end
+	return t
+end
+
+-- 读取累计状态：优先主文件，主文件缺失/损坏时回退到备份。
+-- 两份都不可用才会返回空表（等于从 0 开始），并写一条日志方便事后排查。
 function M.load_state()
-	local raw = readfile(STATE)
-	if raw then
-		local ok_parse, t = pcall(jsonc.parse, raw)
-		if ok_parse and type(t) == "table" then return t end
+	local a = parse_state(STATE)
+	local b = parse_state(STATE_BAK)
+	local st, src
+	if a and b then
+		-- 取较新的一份，避免读到断电前的旧备份
+		if tonum(a.updated, 0) >= tonum(b.updated, 0) then st, src = a, "main" else st, src = b, "bak" end
+	elseif a then
+		st, src = a, "main"
+	elseif b then
+		st, src = b, "bak"
 	end
-	return {}
+	if not st then
+		os.execute("logger -t catq10-traffic 'state missing or corrupt, counters start from 0'")
+		return {}
+	end
+	if src == "bak" then
+		os.execute("logger -t catq10-traffic 'state restored from backup'")
+	end
+	return st
 end
 
 function M.save_state(st)
@@ -122,7 +149,11 @@ function M.save_state(st)
 	local data = jsonc.stringify(st)
 	local tmp = STATE .. ".tmp"
 	if writefile(tmp, data) then
+		-- 主文件用 rename 保证原子性，备份直接覆盖写；
+		-- 最后 sync，避免断电时最新一次写入还停留在缓存里
 		os.rename(tmp, STATE)
+		writefile(STATE_BAK, data)
+		os.execute("sync")
 	end
 end
 
@@ -135,9 +166,10 @@ end
 
 -- 落盘节流：/data 上是 flash，每 60 秒写一次没有意义。
 -- 结构变化（周期/日期/接口/断网状态）立即写；用量每涨 200MB 才写，
--- 且两次写入至少间隔 2 分钟，避免高速下载时频繁写盘；最长 20 分钟强制落一次。
+-- 且两次写入至少间隔 2 分钟，避免高速下载时频繁写盘；最长 5 分钟强制落一次
+-- （断电时最多丢 5 分钟的用量，而不是先前的 20 分钟）。
 local SAVE_BYTES = 200 * MB
-local SAVE_SECS = 1200
+local SAVE_SECS = 300
 local SAVE_MIN_SECS = 120
 
 function M.maybe_save(st, cfg, now)
@@ -225,6 +257,8 @@ function M.sample(cfg, st)
 	local initialized = type(st.raw_total) == "number"
 	local delta = 0
 	if not initialized then
+		-- 走到这里说明状态文件读不到（首次运行或断电损坏），累计会从 0 重来，必须留痕
+		os.execute("logger -t catq10-traffic 'state not initialized (no raw_total), total reset to 0'")
 		st.total = 0
 	elseif st.iface == dev then
 		if total >= st.raw_total then

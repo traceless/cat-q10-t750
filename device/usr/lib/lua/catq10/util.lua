@@ -76,4 +76,26 @@ function M.run_ok(cmd)
 	return rc == 0 or rc == true
 end
 
+-- 目录锁：WebUI 手动重拨与后台守护共用，避免并发 ifup 产生多个拨号实例
+function M.lock_dir(path, stale)
+	local now = os.time()
+	for _ = 1, 2 do
+		if M.run_ok("mkdir " .. path .. " 2>/dev/null") then
+			local f = io.open(path .. "/ts", "w")
+			if f then f:write(now) f:close() end
+			return true
+		end
+		local f = io.open(path .. "/ts", "r")
+		local t = f and tonumber(f:read("*l") or "") or nil
+		if f then f:close() end
+		if t and now - t <= (stale or 180) then return false end
+		os.execute("rm -rf " .. path .. " 2>/dev/null")
+	end
+	return false
+end
+
+function M.unlock_dir(path)
+	os.execute("rm -rf " .. path .. " 2>/dev/null")
+end
+
 return M

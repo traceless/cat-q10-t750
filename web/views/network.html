@@ -58,6 +58,44 @@
               <div class="col-12">
                 <div class="card">
                   <div class="card-header">
+                    <h3 class="card-title">WAN IPv6</h3>
+                    <div class="card-actions">
+                      <span class="badge bg-secondary-lt" id="v6-state">读取中…</span>
+                    </div>
+                  </div>
+                  <div class="card-body">
+                    <div class="row g-3">
+                      <div class="col-md-6">
+                        <div class="cq-kv"><span>WAN 接口</span><b id="v6-dev">-</b></div>
+                        <div class="cq-kv"><span>公网地址</span><b class="text-break" id="v6-addr">-</b></div>
+                        <div class="cq-kv"><span>LAN 前缀</span><b class="text-break" id="v6-lan">-</b></div>
+                      </div>
+                      <div class="col-md-6">
+                        <div class="cq-kv"><span>自动守护</span><b id="v6-guard">-</b></div>
+                        <div class="cq-kv"><span>近 1 小时自动重拨</span><b id="v6-count">0</b></div>
+                        <div class="cq-kv"><span>最近重拨</span><b id="v6-last">-</b></div>
+                      </div>
+                    </div>
+                    <div class="form-check form-switch mt-3">
+                      <input class="form-check-input" type="checkbox" id="v6-guard-enable">
+                      <label class="form-check-label" for="v6-guard-enable">自动守护（IPv6 连续缺失时自动重拨）</label>
+                    </div>
+                    <div class="alert alert-warning mt-3 d-none" id="v6-msg"></div>
+                    <div class="text-secondary small mt-2">
+                      运营商链路没有 DHCPv6-PD，IPv6 地址只在拨号瞬间由 modem 交付。若拨号时未就绪，板子会一直缺少公网 IPv6，
+                      且该链路没有 RA / DHCPv6 可供客户端补救；点击「重置 IPv6」会重新拨号（IPv4 中断约 2–5 秒），
+                      地址恢复后 LAN 前缀会自动跟随。自动守护只在 WAN 已拨通时检查，连续缺失才重拨，限频 3 次/小时。
+                    </div>
+                  </div>
+                  <div class="card-footer d-flex">
+                    <button class="btn btn-outline-secondary me-auto" id="v6-refresh">刷新</button>
+                    <button class="btn btn-warning" id="v6-reset">重置 IPv6</button>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12">
+                <div class="card">
+                  <div class="card-header">
                     <h3 class="card-title">IPv6 公网访问</h3>
                     <div class="card-actions">
                       <span class="badge bg-secondary-lt" id="v6fw-state">读取中…</span>

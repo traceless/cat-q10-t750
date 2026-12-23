@@ -128,15 +128,111 @@
     }
   }
 
+  /* ---------- WAN IPv6 ---------- */
+
+  let v6Poll = null;
+
+  function fmtAgo(ts) {
+    if (!ts) return '从未';
+    const d = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+    if (d < 60) return d + ' 秒前';
+    if (d < 3600) return Math.floor(d / 60) + ' 分钟前';
+    return Math.floor(d / 3600) + ' 小时前';
+  }
+
+  function fillV6(d) {
+    const ok = !!d.wan_ok;
+    const st = $('v6-state');
+    st.className = 'badge ' + (ok ? 'bg-green-lt' : 'bg-danger-lt');
+    st.textContent = ok ? '正常' : '缺失';
+    $('v6-dev').textContent = d.wan_dev || '-';
+    $('v6-addr').textContent = d.wan_addr || '未获取到公网 IPv6';
+    $('v6-lan').textContent = d.lan_prefix || '未分配到公网前缀';
+    const g = d.guard || {};
+    const guardOn = g.enabled !== false;
+    $('v6-guard-enable').checked = guardOn;
+    $('v6-guard').textContent = guardOn ? (g.running ? '运行中' : '未运行') : '已关闭';
+    $('v6-count').textContent = (g.redials_1h || 0) + ' 次';
+    $('v6-last').textContent = fmtAgo(g.last_redial);
+  }
+
+  function v6Msg(text, cls) {
+    const el = $('v6-msg');
+    if (!text) { el.classList.add('d-none'); return; }
+    el.className = 'alert mt-3 ' + (cls || 'alert-info');
+    el.textContent = text;
+  }
+
+  async function loadV6() {
+    try {
+      fillV6(await CQAPI.ipv6Status());
+    } catch (e) {
+      if (e && e.code === 401) { showLogin(); return; }
+      toast((e && e.message) || '读取 IPv6 状态失败', 'danger');
+    }
+  }
+
+  function stopV6Poll() {
+    if (v6Poll) { clearTimeout(v6Poll); v6Poll = null; }
+  }
+
+  async function resetV6() {
+    const ok = await confirmDialog('重置 WAN IPv6',
+      '将重新拨号以获取公网 IPv6 前缀，IPv4 会中断约 2–5 秒。确定继续？', '重新拨号');
+    if (!ok) return;
+    try {
+      await CQAPI.ipv6Reset();
+      v6Msg('已发起重拨，等待 IPv6 恢复…', 'alert-info');
+      toast('已发起重拨', 'info');
+      stopV6Poll();
+      let n = 0;
+      const tick = async function () {
+        n++;
+        try {
+          const d = await CQAPI.ipv6Status();
+          fillV6(d);
+          if (d.wan_ok) {
+            v6Msg('IPv6 已恢复：' + (d.wan_addr || ''), 'alert-success');
+            toast('IPv6 已恢复', 'success');
+            return;
+          }
+        } catch (e) { /* 重拨期间请求可能失败，继续轮询 */ }
+        if (n >= 20) {
+          v6Msg('重拨后仍未获取到 IPv6，可稍等片刻继续刷新，或再次重置。', 'alert-warning');
+          return;
+        }
+        v6Poll = setTimeout(tick, 2000);
+      };
+      v6Poll = setTimeout(tick, 2000);
+    } catch (e) {
+      toast((e && e.message) || '重置失败', 'danger');
+    }
+  }
+
+  async function toggleV6Guard() {
+    const on = $('v6-guard-enable').checked;
+    try {
+      await CQAPI.ipv6GuardSet(on);
+      toast(on ? '已开启 IPv6 自动守护' : '已关闭 IPv6 自动守护', 'success');
+      loadV6();
+    } catch (e) {
+      $('v6-guard-enable').checked = !on;
+      toast((e && e.message) || '保存失败', 'danger');
+    }
+  }
+
   function bind() {
     $('lan-dhcp').addEventListener('change', lanDhcpToggle);
     $('lan-save').addEventListener('click', saveLan);
     $('lan-default').addEventListener('click', resetLan);
     $('v6fw-forward').addEventListener('change', toggleV6fw);
+    $('v6-guard-enable').addEventListener('change', toggleV6Guard);
+    $('v6-refresh').addEventListener('click', loadV6);
+    $('v6-reset').addEventListener('click', resetV6);
   }
 
   function show() {
-    loadLan(); loadV6fw();
+    loadLan(); loadV6fw(); loadV6();
   }
 
   CQ.register('network', { init: bind, show: show });

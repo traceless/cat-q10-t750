@@ -119,6 +119,7 @@ git push origin v1.0.0 && git push github v1.0.0
 - [开发计划](docs/development-plan.md)
 - [代理分流方案](docs/proxy-split-plan.md)
 - [短信接收故障分析与修复](docs/sms-wms-issue.md)
+- [WAN IPv6 间歇性丢失分析](docs/ipv6-loss-issue.md)
 - [待办与优化清单](docs/backlog.md)
 
 ## 许可证

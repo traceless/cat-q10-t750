@@ -213,6 +213,18 @@
       return request('ipv6fw_set', { method: 'POST', body: payload });
     },
 
+    ipv6Status: function () {
+      return request('ipv6_status');
+    },
+
+    ipv6Reset: function () {
+      return request('ipv6_reset', { method: 'POST' });
+    },
+
+    ipv6GuardSet: function (enabled) {
+      return request('ipv6_guard_set', { method: 'POST', body: { enabled: !!enabled } });
+    },
+
     passwdSet: function (payload) {
       return request('passwd_set', { method: 'POST', body: payload });
     },

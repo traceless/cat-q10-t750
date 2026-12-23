@@ -31,6 +31,8 @@ SMS_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10sms")
 # 原厂 /sbin/sms_handler 会调用固件里不存在的 cricli light_msg_list，把 WMS 打挂；
 # 这里用补丁版覆盖（只记一行 kmsg），短信由 sms_sync.lua 通过 get_msg_list 处理
 SMS_HANDLER = os.path.join(ROOT, "device", "sbin", "sms_handler")
+IPV6_GUARD = os.path.join(ROOT, "device", "usr", "lib", "catq10", "ipv6_guard.lua")
+IPV6_INIT = os.path.join(ROOT, "device", "etc", "init.d", "catq10ipv6")
 
 DST_WEB = "/www_app"
 DST_APP_LINK = "/www_phoneapp/app"
@@ -48,12 +50,18 @@ DST_SMS_SYNC = "/usr/lib/catq10/sms_sync.sh"
 DST_SMS_SYNC_LUA = "/usr/lib/catq10/sms_sync.lua"
 DST_SMS_INIT = "/etc/init.d/catq10sms"
 DST_SMS_HANDLER = "/sbin/sms_handler"
+DST_IPV6_GUARD = "/usr/lib/catq10/ipv6_guard.lua"
+DST_IPV6_INIT = "/etc/init.d/catq10ipv6"
+# 旧版手工放置的 hotplug：每次 wan up 会 killall odhcp6c，可能把 wan6/共享 ccmni 打 down；
+# 本链路没有 RA/DHCPv6，该脚本无收益，部署时统一清除
+DST_HOTPLUG_IPV6 = "/etc/hotplug.d/iface/30-catq10-ipv6"
 
 # 部署前备份，回滚时优先从备份恢复
 BACKUP_DIR = "/data/catq10/backup/last"
 BACKUP_PATHS = [DST_WEB, DST_API, DST_API_MOD_DIR, DST_MENU, DST_VIEW, DST_FWD_LUA, DST_FWD_INIT,
                 DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
-                DST_SMS_SYNC, DST_SMS_SYNC_LUA, DST_SMS_INIT, DST_SMS_HANDLER]
+                DST_SMS_SYNC, DST_SMS_SYNC_LUA, DST_SMS_INIT, DST_SMS_HANDLER,
+                DST_IPV6_GUARD, DST_IPV6_INIT]
 
 
 async def ensure_dir(sftp, path):
@@ -180,7 +188,7 @@ async def backup_existing(conn):
 
 async def connect(args):
     return await asyncssh.connect(
-        args.host, 22, username=args.user, password=args.password,
+        args.host, args.port, username=args.user, password=args.password,
         known_hosts=None, config=None,
         login_timeout=20, connect_timeout=20,
         server_host_key_algs=["ssh-rsa", "ssh-ed25519", "ecdsa-sha2-nistp256"],
@@ -191,7 +199,7 @@ async def deploy(conn, args):
     print("== 检查目标文件 ==")
     for f in (WEB_DIR, API_LUA, API_MOD_DIR, MENU_JSON, VIEW_JS, FWD_LUA, FWD_INIT,
               TRAFFIC_DAEMON, TRAFFIC_INIT, IMS_INIT, SMS_SYNC, SMS_INIT,
-              SMS_SYNC_LUA, SMS_HANDLER):
+              SMS_SYNC_LUA, SMS_HANDLER, IPV6_GUARD, IPV6_INIT):
         if not os.path.exists(f):
             print("缺少本地文件: " + f)
             return False
@@ -222,6 +230,8 @@ async def deploy(conn, args):
         await put_file(sftp, SMS_SYNC_LUA, DST_SMS_SYNC_LUA, 0o755)
         await put_file(sftp, SMS_INIT, DST_SMS_INIT, 0o755)
         await put_file(sftp, SMS_HANDLER, DST_SMS_HANDLER, 0o755)
+        await put_file(sftp, IPV6_GUARD, DST_IPV6_GUARD, 0o644)
+        await put_file(sftp, IPV6_INIT, DST_IPV6_INIT, 0o755)
 
         # 完整性校验：UBIFS 断电/重启可能丢写，表现为文件变成 0 字节
         key_files = [(index_stamped, DST_WEB + "/index.html"),
@@ -276,9 +286,20 @@ async def deploy(conn, args):
                     "/etc/init.d/catq10forward start >/dev/null 2>&1", quiet=True)
     print("  完成")
 
+    print("== 启动 WAN IPv6 守护 ==")
+    await run(conn, "/etc/init.d/catq10ipv6 enable; "
+                    "/etc/init.d/catq10ipv6 restart >/dev/null 2>&1 || "
+                    "/etc/init.d/catq10ipv6 start >/dev/null 2>&1", quiet=True)
+    print("  完成")
+
     print("== 清理 LuCI 缓存 ==")
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache; "
                     "mkdir -p /data/catq10; find %s -name '.DS_Store' -delete" % DST_WEB, quiet=True)
+    removed, _ = await run(conn, "[ -e %s ] && rm -f %s && echo removed" % (DST_HOTPLUG_IPV6, DST_HOTPLUG_IPV6), quiet=True)
+    if "removed" in removed:
+        print("  已移除旧版 IPv6 hotplug（会误杀 odhcp6c）")
+    else:
+        print("  旧版 IPv6 hotplug 不存在")
     print("  完成")
 
     print("== 验证 ==")
@@ -322,6 +343,8 @@ async def rollback(conn):
                     "/etc/init.d/catq10ims disable >/dev/null 2>&1", quiet=True)
     await run(conn, "/etc/init.d/catq10sms stop >/dev/null 2>&1; "
                     "/etc/init.d/catq10sms disable >/dev/null 2>&1", quiet=True)
+    await run(conn, "/etc/init.d/catq10ipv6 stop >/dev/null 2>&1; "
+                    "/etc/init.d/catq10ipv6 disable >/dev/null 2>&1", quiet=True)
 
     out, _ = await run(conn, "ls " + BACKUP_DIR, quiet=True)
     names = set(out.split())
@@ -339,12 +362,15 @@ async def rollback(conn):
         await run(conn, "rm -f " + DST_APP_LINK, quiet=True)
         for p in (DST_API, DST_MENU, DST_FWD_LUA, DST_FWD_INIT,
                   DST_TRAFFIC_DAEMON, DST_TRAFFIC_INIT, DST_IMS_INIT,
-                  DST_SMS_SYNC, DST_SMS_INIT):
+                  DST_SMS_SYNC, DST_SMS_INIT,
+                  DST_IPV6_GUARD, DST_IPV6_INIT, DST_HOTPLUG_IPV6):
             await run(conn, "rm -f " + p, quiet=True)
         await run(conn, "rm -rf " + DST_API_MOD_DIR, quiet=True)
         # sms_handler 属于固件文件，从只读固件还原原版
         await run(conn, "cp -a /rom/sbin/sms_handler " + DST_SMS_HANDLER, quiet=True)
 
+    # 旧版 hotplug 不属于本仓库部署文件，回滚时一并清掉
+    await run(conn, "rm -f " + DST_HOTPLUG_IPV6, quiet=True)
     await run(conn, "rm -f /tmp/luci-indexcache*; rm -rf /tmp/luci-modulecache", quiet=True)
 
     code, _ = await run(conn, "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/app/", quiet=True)
@@ -358,6 +384,7 @@ async def rollback(conn):
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="192.168.1.1")
+    ap.add_argument("--port", type=int, default=22, help="SSH 端口（默认 22）")
     ap.add_argument("--user", default="root")
     ap.add_argument("--password", default="admin")
     ap.add_argument("--web-password", default="admin", help="WebUI admin 密码，用于部署后验证")
